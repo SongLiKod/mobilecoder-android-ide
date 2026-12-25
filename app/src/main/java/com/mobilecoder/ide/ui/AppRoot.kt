@@ -152,15 +152,20 @@ import com.mobilecoder.ide.feature.git.GitController
 import com.mobilecoder.ide.feature.git.GitHead
 import com.mobilecoder.ide.feature.git.GitProgress
 import com.mobilecoder.ide.feature.git.GitScreen
+import com.mobilecoder.ide.feature.git.ProjectRemoteInfo
+import com.mobilecoder.ide.feature.git.ProjectRemoteInspector
+import com.mobilecoder.ide.feature.git.ProjectRemoteProtocol
 import com.mobilecoder.ide.feature.ssh.SshController
 import com.mobilecoder.ide.feature.ssh.SshScreen
 import com.mobilecoder.ide.feature.terminal.TerminalScreen
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 全局导航目的地（app 负责全局导航：TECH.md 7）。 */
 enum class AppDestination(
@@ -943,9 +948,10 @@ private fun HomeScreen(
     var pendingDelete by remember { mutableStateOf<ProjectMeta?>(null) }
     val gitBusy by GitController.busy.collectAsStateWithLifecycle()
     val gitProgress by GitController.progress.collectAsStateWithLifecycle()
-    // 项目列表直接展示「项目实际使用的 SSH 密钥」：当前 Git 凭据统一取全局激活密钥
+    // 项目列表显示「项目实际使用的认证方式」：SSH 远程才显示密钥，HTTP(S) 远程不显示 SSH 密钥
     val sshKeys by SshController.keys.collectAsStateWithLifecycle()
     val activeSshKey = sshKeys.firstOrNull { it.isActive }
+    var remoteInfos by remember { mutableStateOf<Map<String, ProjectRemoteInfo>>(emptyMap()) }
     val context = LocalContext.current
     // 待导出 / 待重命名项目 + 结果提示（首页没有编辑器的 MessageBar，这里本地提示）
     var pendingExport by remember { mutableStateOf<ProjectMeta?>(null) }
@@ -1008,6 +1014,20 @@ private fun HomeScreen(
 
     LaunchedEffect(Unit) {
         projects = runCatching { AppStorage.projects.list() }.getOrDefault(emptyList())
+    }
+
+    // 远程协议只读文件（.git/config），放 IO 线程探测；项目列表增删改后重算
+    LaunchedEffect(projects) {
+        if (projects.isEmpty()) {
+            remoteInfos = emptyMap()
+            return@LaunchedEffect
+        }
+        val snapshot = projects.associate {
+            it.relativePath to AppStorage.projects.projectDir(it.relativePath)
+        }
+        remoteInfos = withContext(Dispatchers.IO) {
+            snapshot.mapValues { (_, dir) -> ProjectRemoteInspector.inspect(dir) }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1107,6 +1127,7 @@ private fun HomeScreen(
                 items(projects, key = { it.relativePath }) { meta ->
                     ProjectCard(
                         meta = meta,
+                        remote = remoteInfos[meta.relativePath] ?: ProjectRemoteInfo.NONE,
                         sshKeyName = activeSshKey?.name,
                         hasSshKeys = sshKeys.isNotEmpty(),
                         onOpen = {
@@ -1291,11 +1312,61 @@ private fun HomeScreen(
     }
 }
 
+/** 项目卡片认证标签：SSH 用激活密钥名（或未激活 / 未配置），HTTP(S) 只写协议名。 */
+private data class ProjectAuthTag(val text: String, val activeKey: Boolean = false)
+
+private fun projectAuthTag(
+    remote: ProjectRemoteInfo,
+    sshKeyName: String?,
+    hasSshKeys: Boolean,
+): ProjectAuthTag? = when (remote.protocol) {
+    ProjectRemoteProtocol.SSH -> when {
+        sshKeyName != null -> ProjectAuthTag(sshKeyName.ifBlank { "未命名密钥" }, activeKey = true)
+        hasSshKeys -> ProjectAuthTag("未激活")
+        else -> ProjectAuthTag("未配置")
+    }
+    ProjectRemoteProtocol.HTTPS -> ProjectAuthTag(
+        if (remote.url.startsWith("http://", ignoreCase = true)) "HTTP" else "HTTPS",
+    )
+    ProjectRemoteProtocol.LOCAL -> ProjectAuthTag("本地")
+    ProjectRemoteProtocol.OTHER -> ProjectAuthTag("其他")
+    ProjectRemoteProtocol.NONE -> null
+}
+
+/** 紧凑认证 tag：不额外占一行，跟在「模板 · 路径」右侧；密钥名过长时省略。 */
+@Composable
+private fun ProjectAuthTagView(tag: ProjectAuthTag, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(4.dp),
+        color = if (tag.activeKey) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+    ) {
+        Text(
+            text = tag.text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (tag.activeKey) FontWeight.Medium else FontWeight.Normal,
+            color = if (tag.activeKey) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+        )
+    }
+}
+
 /** 项目卡片：整卡打开，长按弹出菜单（打开 / 重命名 / 导出 / 删除）——删除不再占常驻图标位。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectCard(
     meta: ProjectMeta,
+    remote: ProjectRemoteInfo,
     sshKeyName: String?,
     hasSshKeys: Boolean,
     onOpen: () -> Unit,
@@ -1304,12 +1375,7 @@ private fun ProjectCard(
     onRename: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val sshActive = sshKeyName != null
-    val sshText = when {
-        sshKeyName != null -> "SSH 密钥：${sshKeyName.ifBlank { "未命名密钥" }}"
-        hasSshKeys -> "SSH 密钥：未激活"
-        else -> "SSH 密钥：未配置"
-    }
+    val authTag = projectAuthTag(remote, sshKeyName, hasSshKeys)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1346,38 +1412,25 @@ private fun ProjectCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "${meta.template.label} · ${meta.relativePath}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            Icons.Default.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = if (sshActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                        )
                         Text(
-                            text = sshText,
+                            text = "${meta.template.label} · ${meta.relativePath}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (sshActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        authTag?.let { tag ->
+                            ProjectAuthTagView(
+                                tag = tag,
+                                modifier = Modifier.widthIn(max = 96.dp),
+                            )
+                        }
                     }
                 }
                 Icon(
