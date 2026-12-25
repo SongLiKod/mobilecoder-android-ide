@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,9 +24,13 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +58,7 @@ import com.mobilecoder.ide.core.storage.TerminalTask
  * 终端任务列表（位于终端渲染区与按键 / 输入区之间）：
  * 头部常驻显示条数，点击展开 / 收起；展开后限高滚动，终端区相应缩小。
  *
- * 每条任务展示预览与五个动作（取回编辑 / 上移 / 下移 / 发送 / 删除），
+ * 每条任务展示预览与三个动作（发送 / 删除 / 更多），复制、取回编辑、上移、下移收进「更多」菜单，
  * 发送与排序都不自动触发其它任务；取回编辑会把任务移回输入框并聚焦；
  * 已发送任务带勾选标识，点击任务预览可查看全文（长命令不再只能看截断预览）。
  */
@@ -65,6 +70,7 @@ internal fun TerminalTaskPanel(
     onMoveUp: (Int) -> Unit,
     onMoveDown: (Int) -> Unit,
     onEdit: (Int) -> Unit,
+    onCopy: (Int) -> Unit,
     onSend: (Int) -> Unit,
     onDelete: (Int) -> Unit,
     onClearAll: () -> Unit,
@@ -155,6 +161,7 @@ internal fun TerminalTaskPanel(
                             onMoveUp = { onMoveUp(index) },
                             onMoveDown = { onMoveDown(index) },
                             onEdit = { onEdit(index) },
+                            onCopy = { onCopy(index) },
                             onSend = { onSend(index) },
                             onDelete = { onDelete(index) },
                             onView = { viewingTaskText = task.text },
@@ -184,10 +191,12 @@ private fun TerminalTaskRow(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onEdit: () -> Unit,
+    onCopy: () -> Unit,
     onSend: () -> Unit,
     onDelete: () -> Unit,
     onView: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -234,23 +243,6 @@ private fun TerminalTaskRow(
             )
         }
         TaskActionButton(
-            icon = Icons.Default.Edit,
-            contentDescription = "编辑第 ${index + 1} 条任务",
-            onClick = onEdit,
-        )
-        TaskActionButton(
-            icon = Icons.Default.ArrowUpward,
-            contentDescription = "上移第 ${index + 1} 条任务",
-            enabled = index > 0,
-            onClick = onMoveUp,
-        )
-        TaskActionButton(
-            icon = Icons.Default.ArrowDownward,
-            contentDescription = "下移第 ${index + 1} 条任务",
-            enabled = index < lastIndex,
-            onClick = onMoveDown,
-        )
-        TaskActionButton(
             icon = Icons.AutoMirrored.Filled.Send,
             contentDescription = "发送第 ${index + 1} 条任务",
             tint = MaterialTheme.colorScheme.primary,
@@ -261,6 +253,52 @@ private fun TerminalTaskRow(
             contentDescription = "删除第 ${index + 1} 条任务",
             onClick = onDelete,
         )
+        Box {
+            TaskActionButton(
+                icon = Icons.Default.MoreVert,
+                contentDescription = "更多操作第 ${index + 1} 条任务",
+                onClick = { menuOpen = true },
+            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("复制") },
+                    leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onCopy()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("编辑") },
+                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onEdit()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("上移") },
+                    leadingIcon = { Icon(Icons.Default.ArrowUpward, contentDescription = null) },
+                    enabled = index > 0,
+                    onClick = {
+                        menuOpen = false
+                        onMoveUp()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("下移") },
+                    leadingIcon = { Icon(Icons.Default.ArrowDownward, contentDescription = null) },
+                    enabled = index < lastIndex,
+                    onClick = {
+                        menuOpen = false
+                        onMoveDown()
+                    },
+                )
+            }
+        }
     }
 }
 

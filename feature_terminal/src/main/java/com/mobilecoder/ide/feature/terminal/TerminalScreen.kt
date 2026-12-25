@@ -90,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -401,6 +402,12 @@ fun TerminalScreen(
         scope.launch { runCatching { TerminalTaskStore.update(projectKey, transform) } }
     }
 
+    /** 复制任务全文到剪贴板。 */
+    fun copyTask(text: String) {
+        clipboard.setText(AnnotatedString(text))
+        showInlineHint("已复制任务", durationMs = 2000L)
+    }
+
     /** 任务取回输入框重新编辑：从列表移除，避免编辑后再加入时重复；重新加入后恢复未发送。 */
     fun editTask(index: Int) {
         val task = tasks.getOrNull(index)?.text ?: return
@@ -586,6 +593,7 @@ fun TerminalScreen(
             onMoveUp = { index -> updateTasks { TerminalTaskStore.moveUp(it, index) } },
             onMoveDown = { index -> updateTasks { TerminalTaskStore.moveDown(it, index) } },
             onEdit = { index -> editTask(index) },
+            onCopy = { index -> tasks.getOrNull(index)?.let { copyTask(it.text) } },
             onSend = { index ->
                 val task = tasks.getOrNull(index)
                 if (task != null && sendTask(task.text)) {
