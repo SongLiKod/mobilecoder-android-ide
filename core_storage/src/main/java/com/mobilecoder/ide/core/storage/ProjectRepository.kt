@@ -33,6 +33,8 @@ data class ProjectMeta(
     val template: ProjectTemplate,
     val createdAt: Long,
     val lastOpenedAt: Long,
+    /** 该项目绑定的 SSH 密钥 id；空串表示跟随全局激活密钥。 */
+    val sshKeyId: String = "",
 ) {
     fun absolutePathOf(root: File): File = File(root, relativePath)
 }
@@ -61,8 +63,13 @@ class ProjectRepository(
     suspend fun find(relativePath: String): ProjectMeta? =
         list().firstOrNull { it.relativePath == relativePath }
 
-    suspend fun findByAbsolutePath(absolutePath: String): ProjectMeta? =
-        list().firstOrNull { it.absolutePathOf(paths.projects).path == absolutePath }
+    suspend fun findByAbsolutePath(absolutePath: String): ProjectMeta? {
+        val canonical = runCatching { File(absolutePath).canonicalPath }.getOrDefault(absolutePath)
+        return list().firstOrNull {
+            val dir = it.absolutePathOf(paths.projects)
+            runCatching { dir.canonicalPath }.getOrDefault(dir.path) == canonical
+        }
+    }
 
     /** 新建项目（重名自动加序号），返回元信息。 */
     suspend fun create(name: String, template: ProjectTemplate): ProjectMeta {
@@ -95,6 +102,15 @@ class ProjectRepository(
             if (it.relativePath == relativePath) it.copy(lastOpenedAt = System.currentTimeMillis()) else it
         }
         persist(updated)
+    }
+
+    /** 修改项目绑定的 SSH 密钥；[keyId] 传空串表示恢复跟随全局激活密钥。 */
+    suspend fun setSshKey(relativePath: String, keyId: String): ProjectMeta? {
+        val metas = list()
+        val target = metas.firstOrNull { it.relativePath == relativePath } ?: return null
+        val updated = target.copy(sshKeyId = keyId.trim())
+        persist(metas.map { if (it.relativePath == relativePath) updated else it })
+        return updated
     }
 
     /**
@@ -371,7 +387,8 @@ class ProjectRepository(
                     .put("relativePath", meta.relativePath)
                     .put("template", meta.template.name)
                     .put("createdAt", meta.createdAt)
-                    .put("lastOpenedAt", meta.lastOpenedAt),
+                    .put("lastOpenedAt", meta.lastOpenedAt)
+                    .put("sshKeyId", meta.sshKeyId),
             )
         }
         dataStore.edit { it[KEY_PROJECTS] = array.toString() }
@@ -389,6 +406,7 @@ class ProjectRepository(
                         template = ProjectTemplate.fromName(obj.optString("template")),
                         createdAt = obj.optLong("createdAt"),
                         lastOpenedAt = obj.optLong("lastOpenedAt"),
+                        sshKeyId = obj.optString("sshKeyId"),
                     ),
                 )
             }

@@ -916,7 +916,7 @@ object GitCli {
      * 且用户 Ctrl+C / 点停止时可经 [GitNative.cancelNetwork] 立即中止传输。
      * 成功后按 fetch 前后快照输出真 git 的更新行（` * [new branch] x -> origin/x`）。
      */
-    private suspend fun doFetch(remote: String, emit: (String) -> Unit): Int {
+    private suspend fun doFetch(remote: String, projectPath: String, emit: (String) -> Unit): Int {
         val url = remoteUrlOf(remote) ?: run {
             emit("fatal: '$remote' does not appear to be a git remote")
             return 1
@@ -925,7 +925,7 @@ object GitCli {
         val before = refSnapshot(remote)
         val tagsBefore = tagSnapshot()
         emit("remote: 正在抓取 '$remote'（$url）…")
-        val rc = GitController.withCredentials(url, -1) {
+        val rc = GitController.withCredentials(url, -1, projectPath) {
             runWithProgress(emit, FETCH_STAGES) {
                 runCatching { GitNative.fetch(remote) }.getOrDefault(-1)
             }
@@ -998,7 +998,7 @@ object GitCli {
                 "fatal: No configured remote repositories.",
                 emit,
             ) ?: return@repoOp 1
-            doFetch(remote, emit)
+            doFetch(remote, root, emit)
         }
 
     /** `git pull [<远程> [<分支>]]`：抓取后把 `<远程>/<分支>`（缺省 =配置的上游）合并进当前分支。 */
@@ -1053,7 +1053,7 @@ object GitCli {
                 emit("branch '$healedBranch' set up to track '$healedRemote/$healedBranch'.")
             }
 
-            val rc = doFetch(remote, emit)
+            val rc = doFetch(remote, root, emit)
             if (rc != 0) return@repoOp rc
             if (current == null && branchArg == null) {
                 /* 尚无任何提交（HEAD 未出生）：无事可合 */
@@ -1171,7 +1171,7 @@ object GitCli {
                 return@repoOp 0
             }
             emit("remote: 正在推送 '$branch' 到 $url…")
-            val rc = GitController.withCredentials(url, -1) {
+            val rc = GitController.withCredentials(url, -1, root) {
                 runWithProgress(emit, PUSH_STAGES) {
                     runCatching { GitNative.push(remote, branch) }.getOrDefault(-1)
                 }
@@ -1341,7 +1341,7 @@ object GitCli {
         val cleanUrl = runCatching { GitController.adoptUrlCredentials(url) }.getOrDefault(url)
         var rc = -1
         GitController.runExclusive(1) {
-            rc = GitController.withCredentials(cleanUrl, -1) {
+            rc = GitController.withCredentials(cleanUrl, -1, target.path) {
                 runWithProgress(emit, CLONE_STAGES) {
                     runCatching { GitNative.clone(cleanUrl, target.path, branch) }.getOrDefault(-1)
                 }

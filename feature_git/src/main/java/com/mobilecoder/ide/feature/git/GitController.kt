@@ -257,8 +257,13 @@ object GitController {
      * 网络操作前注入凭据（HTTPS 账号口令 / SSH 内存私钥），由 GitCli 在持有锁时调用；
      * 无论成败都会清理。返回 [fallback] 表示凭据缺失（已写入中文提示）。
      */
-    suspend fun <T> withCredentials(url: String, fallback: T, block: suspend () -> T): T {
-        if (!prepareCredentials(url)) return fallback
+    suspend fun <T> withCredentials(
+        url: String,
+        fallback: T,
+        projectPath: String? = null,
+        block: suspend () -> T,
+    ): T {
+        if (!prepareCredentials(url, projectPath)) return fallback
         return try {
             block()
         } finally {
@@ -549,7 +554,7 @@ object GitController {
                 _progress.value = GitProgress("clone", url, -1, -1)
                 // 地址里内嵌的 用户名:密码 先入库、再用干净地址克隆（密码不进 .git/config）
                 val cleanUrl = adoptUrlCredentials(url.trim())
-                if (!prepareCredentials(cleanUrl)) return@withBusy false
+                if (!prepareCredentials(cleanUrl, targetPath.trim())) return@withBusy false
                 val rc = try {
                     GitNative.clone(cleanUrl, targetPath.trim(), branch.trim())
                 } finally {
@@ -609,7 +614,7 @@ object GitController {
                 try {
                     // 地址里内嵌的 用户名:密码 先入库、再用干净地址克隆（密码不进 .git/config）
                     val cleanUrl = adoptUrlCredentials(url.trim())
-                    if (!prepareCredentials(cleanUrl)) return@withBusy false
+                    if (!prepareCredentials(cleanUrl, targetPath.trim())) return@withBusy false
                     val rc = try {
                         GitNative.clone(cleanUrl, targetPath.trim(), branch.trim())
                     } finally {
@@ -1156,7 +1161,7 @@ object GitController {
                 postError("远程仓库不存在：$remote")
                 return@withBusy -1
             }
-            if (!prepareCredentials(url)) return@withBusy -1
+            if (!prepareCredentials(url, _repo.value.path)) return@withBusy -1
             _progressLog.value = emptyList()
             val rc = try {
                 GitNative.push(remote, branch)
@@ -1389,7 +1394,7 @@ object GitController {
             postError("远程仓库不存在：$remote")
             return -1
         }
-        if (!prepareCredentials(url)) return -1
+        if (!prepareCredentials(url, _repo.value.path)) return -1
         _progressLog.value = emptyList()
         val rc = try {
             GitNative.fetch(remote)
@@ -1409,7 +1414,7 @@ object GitController {
     }
 
     /** 网络操作前注入凭据；返回 false 表示中止（已给出中文提示）。 */
-    private suspend fun prepareCredentials(url: String): Boolean {
+    private suspend fun prepareCredentials(url: String, projectPath: String? = null): Boolean {
         val lower = url.lowercase()
         return when {
             lower.startsWith("http://") || lower.startsWith("https://") -> {
@@ -1430,7 +1435,20 @@ object GitController {
             }
 
             lower.startsWith("ssh://") || SCP_URL.matches(url.trim()) -> {
-                val material = runCatching { AppStorage.sshKeys.activeMaterial() }.getOrNull()
+                // 项目显式绑定优先；未绑定或绑定的密钥已失效时回落到全局激活密钥
+                val boundId = projectPath?.takeIf { it.isNotBlank() }?.let { path ->
+                    runCatching { AppStorage.projects.findByAbsolutePath(path) }
+                        .getOrNull()
+                        ?.sshKeyId
+                        .orEmpty()
+                }.orEmpty()
+                val boundMaterial = if (boundId.isNotBlank()) {
+                    runCatching { AppStorage.sshKeys.material(boundId) }.getOrNull()
+                } else {
+                    null
+                }
+                val material = boundMaterial
+                    ?: runCatching { AppStorage.sshKeys.activeMaterial() }.getOrNull()
                 if (material == null) {
                     postError("尚未配置 SSH 密钥：请先到「SSH」页生成并激活密钥后重试")
                     false

@@ -951,11 +951,13 @@ private fun HomeScreen(
     // 项目列表显示「项目实际使用的认证方式」：SSH 远程才显示密钥，HTTP(S) 远程不显示 SSH 密钥
     val sshKeys by SshController.keys.collectAsStateWithLifecycle()
     val activeSshKey = sshKeys.firstOrNull { it.isActive }
+    val sshKeyNames = sshKeys.associate { it.id to it.name }
     var remoteInfos by remember { mutableStateOf<Map<String, ProjectRemoteInfo>>(emptyMap()) }
     val context = LocalContext.current
-    // 待导出 / 待重命名项目 + 结果提示（首页没有编辑器的 MessageBar，这里本地提示）
+    // 待导出 / 待重命名 / 待绑定 SSH 密钥项目 + 结果提示（首页没有编辑器的 MessageBar，这里本地提示）
     var pendingExport by remember { mutableStateOf<ProjectMeta?>(null) }
     var pendingRename by remember { mutableStateOf<ProjectMeta?>(null) }
+    var pendingSshKey by remember { mutableStateOf<ProjectMeta?>(null) }
     var homeNotice by remember { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -1125,11 +1127,15 @@ private fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 items(projects, key = { it.relativePath }) { meta ->
+                    // 项目显式绑定的密钥优先；未绑定或密钥已不存在时回落到激活密钥，与 Git 实际取用口径一致
+                    val boundKeyId = meta.sshKeyId.takeIf { it.isNotBlank() && it in sshKeyNames }
+                    val effectiveKeyName = boundKeyId?.let { sshKeyNames[it] } ?: activeSshKey?.name
                     ProjectCard(
                         meta = meta,
                         remote = remoteInfos[meta.relativePath] ?: ProjectRemoteInfo.NONE,
-                        sshKeyName = activeSshKey?.name,
+                        sshKeyName = effectiveKeyName,
                         hasSshKeys = sshKeys.isNotEmpty(),
+                        onBindSshKey = { pendingSshKey = meta },
                         onOpen = {
                             scope.launch {
                                 AppStorage.projects.markOpened(meta.relativePath)
@@ -1284,6 +1290,33 @@ private fun HomeScreen(
         )
     }
 
+    pendingSshKey?.let { meta ->
+        ProjectSshKeyDialog(
+            boundKeyId = meta.sshKeyId.takeIf { it.isNotBlank() && it in sshKeyNames }.orEmpty(),
+            keys = sshKeys,
+            onSelect = { keyId ->
+                pendingSshKey = null
+                scope.launch {
+                    val updated = runCatching {
+                        AppStorage.projects.setSshKey(meta.relativePath, keyId)
+                    }.getOrNull()
+                    if (updated != null) {
+                        projects = AppStorage.projects.list()
+                        val label = if (keyId.isBlank()) {
+                            "跟随激活密钥"
+                        } else {
+                            sshKeyNames[keyId]?.ifBlank { "未命名密钥" } ?: "未命名密钥"
+                        }
+                        homeNotice = "「${meta.name}」使用：$label"
+                    } else {
+                        homeNotice = "设置 SSH 密钥失败"
+                    }
+                }
+            },
+            onDismiss = { pendingSshKey = null },
+        )
+    }
+
     pendingRename?.let { meta ->
         RenameProjectDialog(
             meta = meta,
@@ -1312,7 +1345,7 @@ private fun HomeScreen(
     }
 }
 
-/** 项目卡片认证标签：SSH 用激活密钥名（或未激活 / 未配置），HTTP(S) 只写协议名。 */
+/** 项目卡片认证标签：SSH 用项目绑定密钥名（回落激活密钥，或未激活 / 未配置），HTTP(S) 只写协议名。 */
 private data class ProjectAuthTag(val text: String, val activeKey: Boolean = false)
 
 private fun projectAuthTag(
@@ -1369,6 +1402,7 @@ private fun ProjectCard(
     remote: ProjectRemoteInfo,
     sshKeyName: String?,
     hasSshKeys: Boolean,
+    onBindSshKey: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit,
@@ -1456,6 +1490,16 @@ private fun ProjectCard(
                         onOpen()
                     },
                 )
+                if (remote.protocol == ProjectRemoteProtocol.SSH) {
+                    DropdownMenuItem(
+                        text = { Text("SSH 密钥") },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onBindSshKey()
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("重命名") },
                     leadingIcon = {
