@@ -73,6 +73,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -235,9 +236,16 @@ fun TerminalScreen(
             lineHeight = (fontSize * 1.2f).sp,
         )
     }
+    // 字符宽 / 统一行高 → cols/rows。
+    // 行高取常见回退字体（英文 / 中文 / emoji）里的最大值：TUI 网格要求每行等高，
+    // 若按基准 "M" 行高估算 rows，而中文 / emoji 行实际渲染更高，整屏会被撑高，
+    // 底部 1–2 行就会超出视口被裁掉（opencode 的底部输入框看不全）。
     val metrics = remember(textMeasurer, termStyle) {
-        val size = textMeasurer.measure("M", style = termStyle).size
-        Pair(size.width.coerceAtLeast(1), size.height.coerceAtLeast(1))
+        val width = textMeasurer.measure("M", style = termStyle).size.width.coerceAtLeast(1)
+        val height = listOf("M", "中", "\uD83D\uDE00")
+            .maxOf { textMeasurer.measure(it, style = termStyle).size.height }
+            .coerceAtLeast(1)
+        Pair(width, height)
     }
     var areaSize by remember { mutableStateOf(IntSize.Zero) }
     val cols = if (areaSize.width > 0) {
@@ -548,6 +556,7 @@ fun TerminalScreen(
                     style = termStyle,
                     availableWidthPx = areaSize.width,
                     cellWidthPx = metrics.first,
+                    cellHeightPx = metrics.second,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -998,6 +1007,7 @@ private fun TerminalViewport(
     style: TextStyle,
     availableWidthPx: Int,
     cellWidthPx: Int,
+    cellHeightPx: Int,
     modifier: Modifier = Modifier,
 ) {
     val emulator = session.emulator
@@ -1015,7 +1025,9 @@ private fun TerminalViewport(
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            last < 0 || last >= info.totalItemsCount - 2
+            // 必须真正看到最后一行才算贴底：旧容差 -2 在底部被裁掉 1–2 行时
+            // 会误判「已在底部」，于是不再追底，缺口一直留着
+            last < 0 || last >= info.totalItemsCount - 1
         }
     }
     var prevTotal by remember { mutableIntStateOf(total) }
@@ -1057,6 +1069,7 @@ private fun TerminalViewport(
                     style = style,
                     availableWidthPx = availableWidthPx,
                     cellWidthPx = cellWidthPx,
+                    cellHeightPx = cellHeightPx,
                     textMeasurer = textMeasurer,
                 )
             }
@@ -1207,21 +1220,21 @@ private fun TerminalLineText(
     style: TextStyle,
     availableWidthPx: Int,
     cellWidthPx: Int,
+    cellHeightPx: Int,
     textMeasurer: TextMeasurer,
 ) {
     val pieces = remember(line, palette, isCursorLine, style) {
         buildTerminalLinePieces(line, palette, isCursorLine, style)
     }
-    // 分段自然宽度 / 高度：与 Text 同一套测量（TextMeasurer 自带缓存）；空段跳过测量
+    // 分段自然宽度：与 Text 同一套测量（TextMeasurer 自带缓存）；空段跳过测量
     val sizes = remember(pieces, textMeasurer, style) {
         pieces.map {
             if (it.text.isEmpty()) IntSize.Zero else textMeasurer.measure(it.text, it.style).size
         }
     }
-    val rowHeightPx = remember(style, textMeasurer) {
-        textMeasurer.measure("M", style).size.height.coerceAtLeast(1)
-    }
-    val heightPx = maxOf(rowHeightPx, sizes.maxOfOrNull { it.height } ?: 0)
+    // 行高固定为网格行高（rows 就是用同一数值算出来的），不能用本行文本自然高度：
+    // 中文 / emoji 回退字体会把某行撑高，累积后整屏超出视口、底部被裁
+    val heightPx = cellHeightPx.coerceAtLeast(1)
 
     // 自然宽度：分段栅格末端 与 字形实际末端 取大者（超宽行整体压缩用）
     val gridEndPx = pieces.lastOrNull()?.let { (it.startCol + it.cells) * cellWidthPx } ?: 0
@@ -1237,7 +1250,8 @@ private fun TerminalLineText(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(with(density) { heightPx.toDp() }),
+            .height(with(density) { heightPx.toDp() })
+            .clipToBounds(),
     ) {
         // 背景块：先画（Canvas 是第一个子节点，文本盖在其上）；按整格铺，右缘严格对齐
         Canvas(modifier = Modifier.matchParentSize()) {
