@@ -1376,12 +1376,8 @@ private fun ProjectCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val authTag = projectAuthTag(remote, sshKeyName, hasSshKeys)
-    // 未识别模板（自定义 / 导入 / 空模板项目）不显示「空目录」，避免误以为项目里没有内容
-    val metaLine = if (meta.template == ProjectTemplate.EMPTY) {
-        meta.relativePath
-    } else {
-        "${meta.template.label} · ${meta.relativePath}"
-    }
+    // 未识别模板（自定义 / 导入 / 空模板项目）不显示模板行，避免「空目录」误导与重复项目名
+    val templateLabel = meta.template.takeIf { it != ProjectTemplate.EMPTY }?.label
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1411,22 +1407,15 @@ private fun ProjectCard(
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = meta.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = metaLine,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = meta.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -1437,6 +1426,15 @@ private fun ProjectCard(
                                 modifier = Modifier.widthIn(max = 96.dp),
                             )
                         }
+                    }
+                    if (templateLabel != null) {
+                        Text(
+                            text = templateLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 Icon(
