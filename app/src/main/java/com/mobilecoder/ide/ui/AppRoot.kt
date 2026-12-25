@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -135,7 +136,6 @@ import com.mobilecoder.ide.core.common.theme.AppThemeMode
 import com.mobilecoder.ide.core.common.theme.ThemeManager
 import com.mobilecoder.ide.core.common.ui.AppAlertDialog
 import com.mobilecoder.ide.core.common.ui.EmptyState
-import com.mobilecoder.ide.core.common.ui.SectionHeader
 import com.mobilecoder.ide.core.common.ui.isImeVisible
 import com.mobilecoder.ide.core.storage.AppStorage
 import com.mobilecoder.ide.core.storage.ProjectMeta
@@ -491,6 +491,7 @@ fun AppRoot(
                 composable(AppDestination.HOME.route) {
                     HomeScreen(
                         onOpenProject = { navController.navigateTo(AppDestination.EDITOR.route) },
+                        onOpenSsh = { navController.navigateToSub(AppDestination.SSH.route) },
                     )
                 }
                 composable(AppDestination.EDITOR.route) {
@@ -938,6 +939,7 @@ private fun SubPage(
 @Composable
 private fun HomeScreen(
     onOpenProject: () -> Unit,
+    onOpenSsh: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -948,7 +950,7 @@ private fun HomeScreen(
     var pendingDelete by remember { mutableStateOf<ProjectMeta?>(null) }
     val gitBusy by GitController.busy.collectAsStateWithLifecycle()
     val gitProgress by GitController.progress.collectAsStateWithLifecycle()
-    // 项目列表显示「项目实际使用的认证方式」：SSH 远程才显示密钥，HTTP(S) 远程不显示 SSH 密钥
+    // 项目卡片认证标签只显示远程协议与项目显式绑定的密钥；全局激活密钥在标题后单独展示
     val sshKeys by SshController.keys.collectAsStateWithLifecycle()
     val activeSshKey = sshKeys.firstOrNull { it.isActive }
     val sshKeyNames = sshKeys.associate { it.id to it.name }
@@ -1040,7 +1042,62 @@ private fun HomeScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SectionHeader(title = "我的项目", modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "我的项目",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                )
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = projects.size.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+                // 全局激活密钥只在标题后展示一次，点击进入「SSH 密钥」页切换
+                val activeKeyLabel = when {
+                    activeSshKey != null ->
+                        "激活：${activeSshKey.name.ifBlank { "未命名密钥" }}"
+                    sshKeys.isNotEmpty() -> "未激活"
+                    else -> null
+                }
+                activeKeyLabel?.let { label ->
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onOpenSsh)
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "管理 SSH 密钥",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
+            }
             // 导入项目（压缩包 / 文件夹），与「克隆」「新建」并列
             Box {
                 IconButton(onClick = { importMenuOpen = true }) {
@@ -1127,14 +1184,14 @@ private fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 items(projects, key = { it.relativePath }) { meta ->
-                    // 项目显式绑定的密钥优先；未绑定或密钥已不存在时回落到激活密钥，与 Git 实际取用口径一致
-                    val boundKeyId = meta.sshKeyId.takeIf { it.isNotBlank() && it in sshKeyNames }
-                    val effectiveKeyName = boundKeyId?.let { sshKeyNames[it] } ?: activeSshKey?.name
+                    // 仅项目显式绑定的密钥显示在卡片上；未绑定回落全局激活密钥，由标题后统一展示
+                    val boundKeyName = meta.sshKeyId
+                        .takeIf { it.isNotBlank() && it in sshKeyNames }
+                        ?.let { sshKeyNames[it] }
                     ProjectCard(
                         meta = meta,
                         remote = remoteInfos[meta.relativePath] ?: ProjectRemoteInfo.NONE,
-                        sshKeyName = effectiveKeyName,
-                        hasSshKeys = sshKeys.isNotEmpty(),
+                        boundKeyName = boundKeyName,
                         onBindSshKey = { pendingSshKey = meta },
                         onOpen = {
                             scope.launch {
@@ -1345,18 +1402,17 @@ private fun HomeScreen(
     }
 }
 
-/** 项目卡片认证标签：SSH 用项目绑定密钥名（回落激活密钥，或未激活 / 未配置），HTTP(S) 只写协议名。 */
-private data class ProjectAuthTag(val text: String, val activeKey: Boolean = false)
+/** 项目卡片认证标签：SSH 仅显示项目绑定密钥名（未绑定写协议名），HTTP(S) 只写协议名。 */
+private data class ProjectAuthTag(val text: String, val boundKey: Boolean = false)
 
 private fun projectAuthTag(
     remote: ProjectRemoteInfo,
-    sshKeyName: String?,
-    hasSshKeys: Boolean,
+    boundKeyName: String?,
 ): ProjectAuthTag? = when (remote.protocol) {
-    ProjectRemoteProtocol.SSH -> when {
-        sshKeyName != null -> ProjectAuthTag(sshKeyName.ifBlank { "未命名密钥" }, activeKey = true)
-        hasSshKeys -> ProjectAuthTag("未激活")
-        else -> ProjectAuthTag("未配置")
+    ProjectRemoteProtocol.SSH -> if (boundKeyName != null) {
+        ProjectAuthTag(boundKeyName.ifBlank { "未命名密钥" }, boundKey = true)
+    } else {
+        ProjectAuthTag("SSH")
     }
     ProjectRemoteProtocol.HTTPS -> ProjectAuthTag(
         if (remote.url.startsWith("http://", ignoreCase = true)) "HTTP" else "HTTPS",
@@ -1372,7 +1428,7 @@ private fun ProjectAuthTagView(tag: ProjectAuthTag, modifier: Modifier = Modifie
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(4.dp),
-        color = if (tag.activeKey) {
+        color = if (tag.boundKey) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceVariant
@@ -1381,8 +1437,8 @@ private fun ProjectAuthTagView(tag: ProjectAuthTag, modifier: Modifier = Modifie
         Text(
             text = tag.text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (tag.activeKey) FontWeight.Medium else FontWeight.Normal,
-            color = if (tag.activeKey) {
+            fontWeight = if (tag.boundKey) FontWeight.Medium else FontWeight.Normal,
+            color = if (tag.boundKey) {
                 MaterialTheme.colorScheme.onPrimaryContainer
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -1400,8 +1456,7 @@ private fun ProjectAuthTagView(tag: ProjectAuthTag, modifier: Modifier = Modifie
 private fun ProjectCard(
     meta: ProjectMeta,
     remote: ProjectRemoteInfo,
-    sshKeyName: String?,
-    hasSshKeys: Boolean,
+    boundKeyName: String?,
     onBindSshKey: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
@@ -1409,7 +1464,7 @@ private fun ProjectCard(
     onRename: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val authTag = projectAuthTag(remote, sshKeyName, hasSshKeys)
+    val authTag = projectAuthTag(remote, boundKeyName)
     // 未识别模板（自定义 / 导入 / 空模板项目）不显示模板行，避免「空目录」误导与重复项目名
     val templateLabel = meta.template.takeIf { it != ProjectTemplate.EMPTY }?.label
 
