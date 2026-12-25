@@ -143,6 +143,13 @@ class AppPreferences(
 
     suspend fun clearTerminalHistory() = set(KEY_TERM_HISTORY, "[]")
 
+    /**
+     * 每项目终端任务列表快照（JSON 对象：项目路径 → 任务文本数组，顺序即列表顺序）。
+     * 结构与容错由 [TerminalTaskStore] 负责；空串 = 尚未写入。
+     */
+    suspend fun terminalTaskListsJson(): String = get(KEY_TERM_TASK_LISTS) ?: ""
+    suspend fun setTerminalTaskListsJson(value: String) = set(KEY_TERM_TASK_LISTS, value)
+
     // ---------------- 历史记录（「记录」页） ----------------
 
     /** 全部历史记录（JSON 对象数组，按时间倒序持久化）。 */
@@ -337,6 +344,7 @@ class AppPreferences(
         private val KEY_TERM_FONT = intPreferencesKey("terminal_font_size")
         private val KEY_TERM_SCREEN_ON = stringPreferencesKey("terminal_screen_on")
         private val KEY_TERM_HISTORY = stringPreferencesKey("terminal_history")
+        private val KEY_TERM_TASK_LISTS = stringPreferencesKey("terminal_task_lists")
         private val KEY_HISTORY = stringPreferencesKey("history_records")
         private val KEY_BUILD_VARIANT = stringPreferencesKey("build_variant")
         private val KEY_BUILD_MEM = intPreferencesKey("build_memory_limit_mb")

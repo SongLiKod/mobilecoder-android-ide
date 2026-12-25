@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -113,6 +114,7 @@ import com.mobilecoder.ide.core.common.ui.EmptyState
 import com.mobilecoder.ide.core.common.ui.isImeVisible
 import com.mobilecoder.ide.core.storage.AppStorage
 import com.mobilecoder.ide.core.storage.HistoryStore
+import com.mobilecoder.ide.core.storage.TerminalTaskStore
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -149,7 +151,7 @@ internal fun programmaticInput(next: String): TextFieldValue {
 /**
  * PRD 2.3「内置终端」页面。
  *
- * 布局：会话标签行 → 终端渲染区（weight 1）→ 按键行 → 命令输入框。
+ * 布局：会话标签行 → 终端渲染区（weight 1）→ 任务列表（可折叠）→ 按键行 → 命令输入框。
  * 不添加 bottomBar（外层 app 已有底部导航）。
  *
  *  - 多终端并行：标签切换（TerminalManager 进程级单例持有，导航切换不丢数据）；
@@ -158,6 +160,7 @@ internal fun programmaticInput(next: String): TextFieldValue {
  *  - 长按选中复制（SelectionContainer）、scrollback 竖向滚动 + 自动贴底；
  *  - 鼠标报告模式（TUI 开 `?1000/1002/1006`）下触摸转滚轮/点击发给程序，
  *    双指竖滑仍滚本地历史；未开启时手势行为不变；
+ *  - 任务列表：按项目持久化多条待发送命令，可排序、单条发送、删除 / 清空；
  *  - 溢出菜单：重命名 / 清屏 / 导出日志 / 关闭全部 / 常亮屏幕（不熄屏不锁屏）/ 显示或隐藏按键行。
  */
 @Composable
@@ -276,6 +279,14 @@ fun TerminalScreen(
     var keysForced by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val showKeys = keysForced ?: !imeVisible
 
+    // ---- 项目任务列表：按项目持久化；面板展开态仅本页记住 ----
+    val taskLists by TerminalTaskStore.lists.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { runCatching { TerminalTaskStore.ensureLoaded() } }
+    val projectKey = TerminalTaskStore.projectKey(projectPath)
+    val tasks = taskLists[projectKey].orEmpty()
+    var tasksExpanded by rememberSaveable { mutableStateOf(false) }
+    var clearTasksConfirm by remember { mutableStateOf(false) }
+
     // ---- 内联瞬时提示：显示在输入行正上方，到时自动消失（不弹窗、不用 Toast） ----
     var inlineHint by remember { mutableStateOf<InlineHint?>(null) }
     var inlineHintSeq by remember { mutableIntStateOf(0) }
@@ -294,6 +305,15 @@ fun TerminalScreen(
             durationMs = durationMs,
             seq = inlineHintSeq,
         )
+    }
+
+    /** 把文本按输入框提交语义送给指定会话：记入历史命令，再走拦截器 / 多行提交。 */
+    fun deliverToTerminal(text: String, session: TerminalSession) {
+        if (text.isNotBlank()) {
+            val line = text
+            scope.launch { runCatching { HistoryStore.add(line, HistoryStore.SOURCE_TERMINAL) } }
+        }
+        session.submitLine(text)
     }
 
     fun submitLine() {
@@ -325,11 +345,47 @@ fun TerminalScreen(
             if (rest.isNotEmpty()) session.submitLine(rest)
             return
         }
-        if (text.isNotBlank()) {
-            val line = text
-            scope.launch { runCatching { HistoryStore.add(line, HistoryStore.SOURCE_TERMINAL) } }
+        deliverToTerminal(text, session)
+    }
+
+    /** 任务列表单条发送：只发给当前活动会话，不影响其它任务与 Ctrl 临时态。 */
+    fun sendTask(text: String) {
+        val session = active
+        if (session == null) {
+            showInlineHint("没有可用的终端会话", isError = true)
+            return
         }
-        session.submitLine(text)
+        val exit = session.exitCode.value
+        if (exit != null) {
+            showInlineHint("会话已退出（code=$exit），请先点击标签上的重启按钮。", isError = true)
+            return
+        }
+        deliverToTerminal(text, session)
+    }
+
+    fun addInputToTaskList() {
+        val task = TerminalTaskStore.normalizeTask(input.text)
+        if (task == null) {
+            showInlineHint("输入为空，无法加入任务列表", isError = true, durationMs = 2000L)
+            return
+        }
+        val fullHint = "任务列表已满（最多 ${TerminalTaskStore.MAX_TASKS} 条）"
+        if (tasks.size >= TerminalTaskStore.MAX_TASKS) {
+            showInlineHint(fullHint, isError = true)
+            return
+        }
+        input = TextFieldValue("")
+        scope.launch {
+            val added = runCatching { TerminalTaskStore.addTask(projectKey, task) }.getOrDefault(false)
+            if (!added) {
+                if (input.text.isEmpty()) input = programmaticInput(task)
+                showInlineHint(fullHint, isError = true)
+            }
+        }
+    }
+
+    fun updateTasks(transform: (List<String>) -> List<String>) {
+        scope.launch { runCatching { TerminalTaskStore.update(projectKey, transform) } }
     }
 
     // ---- 历史命令下拉：点 ↑ 展开最近命令列表，点选回填输入框（不自动发送） ----
@@ -493,6 +549,19 @@ fun TerminalScreen(
                 )
             }
         }
+
+        // ---------------- 任务列表 ----------------
+        // 位于终端区与输入区之间：展开时终端区收缩，输入框始终可用
+        TerminalTaskPanel(
+            tasks = tasks,
+            expanded = tasksExpanded,
+            onToggle = { tasksExpanded = !tasksExpanded },
+            onMoveUp = { index -> updateTasks { TerminalTaskStore.moveUp(it, index) } },
+            onMoveDown = { index -> updateTasks { TerminalTaskStore.moveDown(it, index) } },
+            onSend = { index -> tasks.getOrNull(index)?.let { sendTask(it) } },
+            onDelete = { index -> updateTasks { TerminalTaskStore.removeAt(it, index) } },
+            onClearAll = { clearTasksConfirm = true },
+        )
 
         // ---------------- 底部按键行 ----------------
         // ④ 键盘弹出时自动收起（终端渲染区立刻多出整行），溢出菜单可手动固定显隐
@@ -725,6 +794,20 @@ fun TerminalScreen(
                     }
                 },
             )
+            // 加入列表：当前输入框内容追加到项目任务列表末尾（不发送），
+            // 清空输入框；队列已满时异步恢复文本并给内联提示
+            TextButton(
+                onClick = { addInputToTaskList() },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) {
+                Text(
+                    text = "加入列表",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
             IconButton(
                 onClick = {
                     keyboard?.show()
@@ -796,6 +879,21 @@ fun TerminalScreen(
             onConfirm = {
                 closeAllConfirm = false
                 TerminalManager.closeAll()
+            },
+            dismissLabel = "取消",
+            destructive = true,
+        )
+    }
+    if (clearTasksConfirm) {
+        AppAlertDialog(
+            title = "清空任务列表",
+            message = "确定清空当前项目的全部任务吗？",
+            onDismiss = { clearTasksConfirm = false },
+            confirmLabel = "清空",
+            onConfirm = {
+                clearTasksConfirm = false
+                tasksExpanded = false
+                updateTasks { emptyList() }
             },
             dismissLabel = "取消",
             destructive = true,
