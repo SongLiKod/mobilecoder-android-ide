@@ -5,6 +5,7 @@ import com.mobilecoder.ide.core.common.cli.CliEngine
 import com.mobilecoder.ide.core.common.linux.Proot
 import com.mobilecoder.ide.core.common.linux.ProotRunner
 import com.mobilecoder.ide.core.storage.AppStorage
+import com.mobilecoder.ide.core.storage.SigningRuntime
 import java.io.File
 
 /**
@@ -112,15 +113,21 @@ object AiCommandRunner {
                 "请到「构建环境」页安装后再试"
         }
 
-        // 起进程 / 收流 / 超时回收全部交给共享执行通道（与格式化、预览同一条链路）
-        val result = ProotRunner.run(
-            context = context,
-            command = command,
-            cwd = cwd,
-            env = envArray(context),
-            timeoutMs = timeoutMs,
-            maxChars = MAX_STREAM_CHARS,
-        )
+        // 起进程 / 收流 / 超时回收全部交给共享执行通道（与格式化、预览同一条链路）；
+        // 若 cwd 属于某个已关联签名证书的项目，进入签名租约 → Gradle init script 自动签 APK
+        val lease = runCatching { SigningRuntime.acquire(context, cwd) }.getOrNull()
+        val result = try {
+            ProotRunner.run(
+                context = context,
+                command = command,
+                cwd = cwd,
+                env = envArray(context),
+                timeoutMs = timeoutMs,
+                maxChars = MAX_STREAM_CHARS,
+            )
+        } finally {
+            lease?.let { SigningRuntime.release(context, it) }
+        }
         return AiCommandOutput(
             exitCode = result.exitCode,
             stdout = result.stdout,

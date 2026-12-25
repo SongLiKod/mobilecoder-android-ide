@@ -10,6 +10,7 @@ import com.mobilecoder.ide.feature.ai.AiController
 import com.mobilecoder.ide.feature.build.BuildRunner
 import com.mobilecoder.ide.feature.git.GitController
 import com.mobilecoder.ide.feature.ssh.SshController
+import com.mobilecoder.ide.feature.signing.SigningController
 import com.mobilecoder.ide.feature.terminal.TerminalManager
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +81,7 @@ class MobileCoderApplication : Application() {
         runCatching { TerminalManager.init(this) }
         runCatching { GitController.init(this) }
         runCatching { SshController.init(this) }
+        runCatching { SigningController.init(this) }
         runCatching { BuildRunner.init(this) }
         runCatching { AiController.init(this) }
 

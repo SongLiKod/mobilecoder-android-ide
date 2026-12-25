@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Settings
@@ -140,6 +141,7 @@ import com.mobilecoder.ide.core.common.ui.isImeVisible
 import com.mobilecoder.ide.core.storage.AppStorage
 import com.mobilecoder.ide.core.storage.ProjectMeta
 import com.mobilecoder.ide.core.storage.ProjectTemplate
+import com.mobilecoder.ide.core.storage.SigningKeyMeta
 import com.mobilecoder.ide.feature.ai.AiScreen
 import com.mobilecoder.ide.feature.build.BuildRunner
 import com.mobilecoder.ide.feature.build.BuildScreen
@@ -157,6 +159,8 @@ import com.mobilecoder.ide.feature.git.ProjectRemoteInspector
 import com.mobilecoder.ide.feature.git.ProjectRemoteProtocol
 import com.mobilecoder.ide.feature.ssh.SshController
 import com.mobilecoder.ide.feature.ssh.SshScreen
+import com.mobilecoder.ide.feature.signing.SigningController
+import com.mobilecoder.ide.feature.signing.SigningScreen
 import com.mobilecoder.ide.feature.terminal.TerminalScreen
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -190,6 +194,7 @@ enum class AppDestination(
     BUILD("build", "构建与运行", Icons.Default.Build, inBottomBar = false, menuLabel = "构建"),
     AI("ai", "AI 助手", Icons.Default.SmartToy, inBottomBar = false, menuLabel = "AI"),
     SSH("ssh", "SSH 密钥", Icons.Default.Lock, inBottomBar = false, menuLabel = "SSH"),
+    SIGNING("signing", "应用签名", Icons.Default.Key, inBottomBar = false, menuLabel = "签名"),
     HISTORY("history", "历史记录", Icons.Default.History, inBottomBar = false, menuLabel = "记录"),
     ENV("env", "环境中心", Icons.Default.Widgets, inBottomBar = false, menuLabel = "环境"),
     MARKET("market", "软件市场", Icons.Default.ShoppingCart, inBottomBar = false, menuLabel = "市场"),
@@ -528,6 +533,7 @@ fun AppRoot(
                                         else AppDestination.ENV.route,
                                     )
                                 },
+                                onOpenSigning = { navController.navigateToSub(AppDestination.SIGNING.route) },
                             )
                         }
                     }
@@ -550,6 +556,11 @@ fun AppRoot(
                 composable(AppDestination.SSH.route) {
                     SubPage(AppDestination.SSH, onBack = { navController.popBackStack() }) {
                         SshScreen()
+                    }
+                }
+                composable(AppDestination.SIGNING.route) {
+                    SubPage(AppDestination.SIGNING, onBack = { navController.popBackStack() }) {
+                        SigningScreen()
                     }
                 }
                 composable(AppDestination.HISTORY.route) {
@@ -954,12 +965,16 @@ private fun HomeScreen(
     val sshKeys by SshController.keys.collectAsStateWithLifecycle()
     val activeSshKey = sshKeys.firstOrNull { it.isActive }
     val sshKeyNames = sshKeys.associate { it.id to it.name }
+    val signingKeys by SigningController.keys.collectAsStateWithLifecycle()
+    val defaultSigningKey = signingKeys.firstOrNull { it.isActive }
+    val signingKeyNames = signingKeys.associate { it.id to it.name }
     var remoteInfos by remember { mutableStateOf<Map<String, ProjectRemoteInfo>>(emptyMap()) }
     val context = LocalContext.current
     // 待导出 / 待重命名 / 待绑定 SSH 密钥项目 + 结果提示（首页没有编辑器的 MessageBar，这里本地提示）
     var pendingExport by remember { mutableStateOf<ProjectMeta?>(null) }
     var pendingRename by remember { mutableStateOf<ProjectMeta?>(null) }
     var pendingSshKey by remember { mutableStateOf<ProjectMeta?>(null) }
+    var pendingSigningKey by remember { mutableStateOf<ProjectMeta?>(null) }
     var homeNotice by remember { mutableStateOf<String?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -1018,6 +1033,7 @@ private fun HomeScreen(
 
     LaunchedEffect(Unit) {
         projects = runCatching { AppStorage.projects.list() }.getOrDefault(emptyList())
+        runCatching { SigningController.refresh() }
     }
 
     // 远程协议只读文件（.git/config），放 IO 线程探测；项目列表增删改后重算
@@ -1193,6 +1209,7 @@ private fun HomeScreen(
                         remote = remoteInfos[meta.relativePath] ?: ProjectRemoteInfo.NONE,
                         boundKeyName = boundKeyName,
                         onBindSshKey = { pendingSshKey = meta },
+                        onBindSigningKey = { pendingSigningKey = meta },
                         onOpen = {
                             scope.launch {
                                 AppStorage.projects.markOpened(meta.relativePath)
@@ -1374,6 +1391,38 @@ private fun HomeScreen(
         )
     }
 
+    pendingSigningKey?.let { meta ->
+        val bound = meta.signingKeyId.takeIf {
+            it == ProjectMeta.SIGNING_NONE || it in signingKeyNames
+        } ?: ""
+        ProjectSigningKeyDialog(
+            boundKeyId = bound,
+            keys = signingKeys,
+            defaultKeyName = defaultSigningKey?.name?.ifBlank { defaultSigningKey.alias },
+            onSelect = { keyId ->
+                pendingSigningKey = null
+                scope.launch {
+                    val updated = runCatching {
+                        SigningController.bindProject(context, meta.relativePath, keyId)
+                        AppStorage.projects.find(meta.relativePath)
+                    }.getOrNull()
+                    if (updated != null) {
+                        projects = AppStorage.projects.list()
+                        val label = when {
+                            keyId == ProjectMeta.SIGNING_NONE -> "不使用自动签名"
+                            keyId.isBlank() -> "跟随默认签名"
+                            else -> signingKeyNames[keyId]?.ifBlank { "默认证书" }.orEmpty()
+                        }
+                        homeNotice = "「${meta.name}」签名：$label"
+                    } else {
+                        homeNotice = "设置项目签名失败"
+                    }
+                }
+            },
+            onDismiss = { pendingSigningKey = null },
+        )
+    }
+
     pendingRename?.let { meta ->
         RenameProjectDialog(
             meta = meta,
@@ -1458,6 +1507,7 @@ private fun ProjectCard(
     remote: ProjectRemoteInfo,
     boundKeyName: String?,
     onBindSshKey: () -> Unit,
+    onBindSigningKey: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit,
@@ -1555,6 +1605,14 @@ private fun ProjectCard(
                         },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text("签名证书") },
+                    leadingIcon = { Icon(Icons.Default.Key, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onBindSigningKey()
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text("重命名") },
                     leadingIcon = {

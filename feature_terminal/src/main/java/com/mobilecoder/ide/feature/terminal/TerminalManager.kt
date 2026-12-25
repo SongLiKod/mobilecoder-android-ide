@@ -7,6 +7,8 @@ import com.mobilecoder.ide.core.common.linux.Proot
 import com.mobilecoder.ide.core.nativebridge.NativeRuntime
 import com.mobilecoder.ide.core.nativebridge.TerminalNative
 import com.mobilecoder.ide.core.storage.AppStorage
+import com.mobilecoder.ide.core.storage.SigningLease
+import com.mobilecoder.ide.core.storage.SigningRuntime
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -14,6 +16,7 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +72,9 @@ object TerminalManager {
 
     @Volatile
     private var retryAction: (() -> Unit)? = null
+
+    /** 每个终端会话持有的签名租约（会话存在期间让 Gradle init script 命中本项目证书）。 */
+    private val sessionLeases = mutableMapOf<Int, SigningLease>()
 
     // ------------------------------------------------------------------
     // 初始化（幂等 / 非阻塞 / 不抛异常）
@@ -224,10 +230,24 @@ object TerminalManager {
         }
 
         session.id = id
+        // 终端会话持有项目签名租约：会话内手敲 Gradle、opencode / 其它 AI CLI 发起的打包都能命中关联证书
+        appContext?.let { app ->
+            val lease = runCatching {
+                runBlocking(Dispatchers.IO) { SigningRuntime.acquire(app, File(dir)) }
+            }.getOrNull()
+            if (lease != null) synchronized(lock) { sessionLeases[id] = lease }
+        }
         _sessions.value = _sessions.value + session
         _activeId.value = id
         syncKeepAlive()
         return session
+    }
+
+    /** 释放并移除某会话的签名租约（close / closeAll / restart 共用）。 */
+    private fun releaseLease(id: Int) {
+        val lease = synchronized(lock) { sessionLeases.remove(id) } ?: return
+        val app = appContext ?: return
+        runCatching { SigningRuntime.release(app, lease) }
     }
 
     /**
@@ -252,6 +272,7 @@ object TerminalManager {
     fun close(id: Int) {
         val session = _sessions.value.firstOrNull { it.id == id } ?: return
         session.destroy()
+        releaseLease(id)
         val rest = _sessions.value.filterNot { it.id == id }
         _sessions.value = rest
         if (_activeId.value == id) _activeId.value = rest.lastOrNull()?.id ?: 0
@@ -264,6 +285,7 @@ object TerminalManager {
         _sessions.value = emptyList()
         _activeId.value = 0
         list.forEach { it.destroy() }
+        synchronized(lock) { sessionLeases.keys.toList() }.forEach { releaseLease(it) }
         syncKeepAlive()
     }
 
@@ -272,6 +294,7 @@ object TerminalManager {
         val old = _sessions.value.firstOrNull { it.id == id } ?: return
         _sessions.value = _sessions.value.filterNot { it.id == id }
         old.destroy()
+        releaseLease(id)
         val fresh = create(old.emulator.cols, old.emulator.rows, old.cwd)
         if (fresh == null && _activeId.value == id) _activeId.value = 0
     }

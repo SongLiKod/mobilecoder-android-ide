@@ -43,13 +43,16 @@ object AppStorage {
             preferences = AppPreferences(dataStore, crypto)
             projects = ProjectRepository(paths, dataStore)
             sshKeys = SshKeyStore(paths, dataStore, crypto)
+            signingKeys = SigningKeyStore(paths, dataStore, crypto)
             gitCredentials = GitCredentialStore(preferences, crypto)
+            runCatching { SigningRuntime.cleanupStale(appContext) }
             initialized = true
         }
         // 预热：Keystore 探测 + 密钥索引恢复（不阻塞冷启动，TECH.md 8 ≤2s）
         scope.launch {
             runCatching { crypto.ensureKey() }
             runCatching { sshKeys.refresh() }
+            runCatching { signingKeys.refresh() }
         }
     }
 
@@ -83,6 +86,10 @@ object AppStorage {
         private set
 
     lateinit var sshKeys: SshKeyStore
+        private set
+
+    /** Android 签名证书库（keystore 密文 + 元信息索引）。 */
+    lateinit var signingKeys: SigningKeyStore
         private set
 
     /** Git HTTP(S) 服务器登录凭据库（弹窗输入 / 地址内嵌凭据共用，可统一管理）。 */

@@ -9,6 +9,7 @@ import com.mobilecoder.ide.core.nativebridge.CliNative
 import com.mobilecoder.ide.core.nativebridge.NativeRuntime
 import com.mobilecoder.ide.core.storage.AppStorage
 import com.mobilecoder.ide.core.storage.HistoryStore
+import com.mobilecoder.ide.core.storage.SigningRuntime
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
@@ -444,19 +445,33 @@ object BuildRunner {
         baselineUsedMb = systemUsedMb(appContext)
 
         // ---- 5) 启动子进程（Linux 环境就绪 → 整条命令在 proot 内执行）----
+        // Android 项目：进入签名租约，把项目关联证书写入运行时注册表，供 Gradle init script 使用
+        val signingLease = if (profile.kind == ProjectKind.ANDROID_APP) {
+            runCatching { SigningRuntime.acquire(appContext, request.projectDir) }.getOrNull()
+        } else {
+            null
+        }
+        signingLease?.let { append("使用签名证书：${it.certName}", BuildLogLevel.INFO) }
+
         val exit = CompletableDeferred<Int>()
         val execArgv = Proot.wrap(
             appContext,
             arrayOf("/bin/sh", "-c", cmd),
             request.projectDir.absolutePath,
         )
-        val pid = CliNative.exec(
-            execArgv,
-            request.projectDir.absolutePath,
-            envArray,
-            buildCallback(exit),
-        )
+        val pid = try {
+            CliNative.exec(
+                execArgv,
+                request.projectDir.absolutePath,
+                envArray,
+                buildCallback(exit),
+            )
+        } catch (t: Throwable) {
+            signingLease?.let { SigningRuntime.release(appContext, it) }
+            throw t
+        }
         if (pid < 0) {
+            signingLease?.let { SigningRuntime.release(appContext, it) }
             BuildForegroundService.finishBuild(appContext, false, "构建失败", "无法启动构建进程")
             return fail(task, startedAt, "无法启动构建进程：并发进程数已达上限或系统拒绝 fork，请稍后重试")
         }
@@ -466,7 +481,11 @@ object BuildRunner {
         _progress.value = 0.45f
         startMemoryWatch(pid)
 
-        val code = exit.await()
+        val code = try {
+            exit.await()
+        } finally {
+            signingLease?.let { SigningRuntime.release(appContext, it) }
+        }
 
         // ---- 6) 收尾 -----------------------------------------------------
         currentPid = -1

@@ -76,6 +76,7 @@ private fun rememberMoreEntries(): List<Pair<AppDestination, String>> =
             AppDestination.BUILD to "编译项目、查看日志与 APK 产物",
             AppDestination.AI to "对话式辅助修改项目代码",
             AppDestination.SSH to "生成 / 导入 / 一键连通性测试",
+            AppDestination.SIGNING to "多证书管理、项目关联与 Base64 导出",
             AppDestination.MARKET to "Linux 工具包一键安装（环境中心）",
             AppDestination.HISTORY to "终端命令与构建记录",
             AppDestination.SETTINGS to "主题外观与字体字号",

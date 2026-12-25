@@ -91,6 +91,7 @@ dependencies {
     implementation(project(":feature_history"))
     implementation(project(":feature_git"))
     implementation(project(":feature_ssh"))
+    implementation(project(":feature_signing"))
     implementation(project(":feature_build"))
     implementation(project(":feature_ai"))
 
