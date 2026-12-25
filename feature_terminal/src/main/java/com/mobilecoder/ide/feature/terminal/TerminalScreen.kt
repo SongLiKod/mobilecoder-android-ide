@@ -466,71 +466,75 @@ fun TerminalScreen(
                     )
                 }
             }
-            IconButton(onClick = { menuOpen = true }) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "更多操作",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("重命名") },
-                    onClick = {
-                        menuOpen = false
-                        renameText = active?.title?.value ?: ""
-                        renameOpen = true
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("清屏") },
-                    onClick = {
-                        menuOpen = false
-                        active?.emulator?.clearAll()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("导出日志") },
-                    onClick = {
-                        menuOpen = false
-                        val file = active?.let { TerminalManager.exportLog(it) }
-                        if (file != null) {
-                            TerminalManager.showNotice("日志已导出：\n${file.absolutePath}")
-                        } else {
-                            TerminalManager.showNotice("导出失败：没有可导出的终端日志或写入失败。")
-                        }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("关闭全部") },
-                    onClick = {
-                        menuOpen = false
-                        closeAllConfirm = true
-                    },
-                )
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text("常亮屏幕") },
-                    trailingIcon = {
-                        if (screenOn) {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = "已开启",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                    onClick = {
-                        // 菜单保持展开：勾选状态即时可见（与「按键行」项一致）
-                        screenOn = !screenOn
-                        val next = screenOn
-                        scope.launch { runCatching { AppStorage.preferences.setTerminalScreenOn(next) } }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (showKeys) "隐藏按键行" else "显示按键行") },
-                    onClick = { keysForced = !showKeys },
-                )
+            // 溢出菜单锚定在右上角按钮下方：DropdownMenu 必须与触发按钮同处一个 Box，
+            // 否则直接挂在整行 Row 下会以行起点为锚点、弹到左侧
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "更多操作",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("重命名") },
+                        onClick = {
+                            menuOpen = false
+                            renameText = active?.title?.value ?: ""
+                            renameOpen = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("清屏") },
+                        onClick = {
+                            menuOpen = false
+                            active?.emulator?.clearAll()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("导出日志") },
+                        onClick = {
+                            menuOpen = false
+                            val file = active?.let { TerminalManager.exportLog(it) }
+                            if (file != null) {
+                                TerminalManager.showNotice("日志已导出：\n${file.absolutePath}")
+                            } else {
+                                TerminalManager.showNotice("导出失败：没有可导出的终端日志或写入失败。")
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("关闭全部") },
+                        onClick = {
+                            menuOpen = false
+                            closeAllConfirm = true
+                        },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("常亮屏幕") },
+                        trailingIcon = {
+                            if (screenOn) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "已开启",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        },
+                        onClick = {
+                            // 菜单保持展开：勾选状态即时可见（与「按键行」项一致）
+                            screenOn = !screenOn
+                            val next = screenOn
+                            scope.launch { runCatching { AppStorage.preferences.setTerminalScreenOn(next) } }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (showKeys) "隐藏按键行" else "显示按键行") },
+                        onClick = { keysForced = !showKeys },
+                    )
+                }
             }
         }
 
