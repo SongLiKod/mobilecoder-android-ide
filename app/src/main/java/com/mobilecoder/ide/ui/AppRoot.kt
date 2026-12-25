@@ -1376,6 +1376,12 @@ private fun ProjectCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val authTag = projectAuthTag(remote, sshKeyName, hasSshKeys)
+    // 未识别模板（自定义 / 导入 / 空模板项目）不显示「空目录」，避免误以为项目里没有内容
+    val metaLine = if (meta.template == ProjectTemplate.EMPTY) {
+        meta.relativePath
+    } else {
+        "${meta.template.label} · ${meta.relativePath}"
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1418,7 +1424,7 @@ private fun ProjectCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "${meta.template.label} · ${meta.relativePath}",
+                            text = metaLine,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
