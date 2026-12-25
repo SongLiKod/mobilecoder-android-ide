@@ -180,13 +180,16 @@ fun TerminalScreen(
 
     val active = sessions.firstOrNull { it.id == activeId } ?: sessions.firstOrNull()
 
-    // OSC 10/11 查询应答色：随主题 / 会话变化同步，opencode 这类 TUI 启动时
-    // 据此判断终端明暗，自动选择匹配主题（否则默认按深色终端渲染，浅色主题
-    // 下行尾未刷背景的单元格会露出容器底色，看起来像背景右缘不对齐）。
+    // OSC 10/11 查询应答色 + DEC mode 2031 颜色方案通知：随主题 / 会话变化同步。
+    // 新开的 TUI 通过 OSC 11 选明暗；已运行的 TUI（opencode 等订阅 2031 的程序）
+    // 收到 CSI ? 997 ; 1/2 n 后立即切换，不会停留在启动时的主题。
     LaunchedEffect(palette, sessions) {
         sessions.forEach { s ->
-            s.emulator.queriedForeground = palette.terminalForeground.rgb.toInt()
-            s.emulator.queriedBackground = palette.terminalBackground.rgb.toInt()
+            s.emulator.updateThemeColors(
+                foreground = palette.terminalForeground.rgb.toInt(),
+                background = palette.terminalBackground.rgb.toInt(),
+                dark = palette.isDark,
+            )
         }
     }
 
