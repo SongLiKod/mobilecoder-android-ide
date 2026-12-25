@@ -152,6 +152,7 @@ import com.mobilecoder.ide.feature.git.GitController
 import com.mobilecoder.ide.feature.git.GitHead
 import com.mobilecoder.ide.feature.git.GitProgress
 import com.mobilecoder.ide.feature.git.GitScreen
+import com.mobilecoder.ide.feature.ssh.SshController
 import com.mobilecoder.ide.feature.ssh.SshScreen
 import com.mobilecoder.ide.feature.terminal.TerminalScreen
 import java.io.File
@@ -942,6 +943,9 @@ private fun HomeScreen(
     var pendingDelete by remember { mutableStateOf<ProjectMeta?>(null) }
     val gitBusy by GitController.busy.collectAsStateWithLifecycle()
     val gitProgress by GitController.progress.collectAsStateWithLifecycle()
+    // 项目列表直接展示「项目实际使用的 SSH 密钥」：当前 Git 凭据统一取全局激活密钥
+    val sshKeys by SshController.keys.collectAsStateWithLifecycle()
+    val activeSshKey = sshKeys.firstOrNull { it.isActive }
     val context = LocalContext.current
     // 待导出 / 待重命名项目 + 结果提示（首页没有编辑器的 MessageBar，这里本地提示）
     var pendingExport by remember { mutableStateOf<ProjectMeta?>(null) }
@@ -1103,6 +1107,8 @@ private fun HomeScreen(
                 items(projects, key = { it.relativePath }) { meta ->
                     ProjectCard(
                         meta = meta,
+                        sshKeyName = activeSshKey?.name,
+                        hasSshKeys = sshKeys.isNotEmpty(),
                         onOpen = {
                             scope.launch {
                                 AppStorage.projects.markOpened(meta.relativePath)
@@ -1290,12 +1296,20 @@ private fun HomeScreen(
 @Composable
 private fun ProjectCard(
     meta: ProjectMeta,
+    sshKeyName: String?,
+    hasSshKeys: Boolean,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onExport: () -> Unit,
     onRename: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val sshActive = sshKeyName != null
+    val sshText = when {
+        sshKeyName != null -> "SSH 密钥：${sshKeyName.ifBlank { "未命名密钥" }}"
+        hasSshKeys -> "SSH 密钥：未激活"
+        else -> "SSH 密钥：未配置"
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1339,6 +1353,32 @@ private fun ProjectCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = if (sshActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
+                        )
+                        Text(
+                            text = sshText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sshActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,

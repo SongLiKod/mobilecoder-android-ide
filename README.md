@@ -134,6 +134,7 @@ MobileCoder = 代码编辑器 + 内置完整终端 + proot Linux 环境
 - 一键复制公钥 / 指纹（`SHA256:…`）、导出 `.pub`、多密钥管理、激活密钥切换、GitHub 配置页跳转指引
 - **连通性测试**：libssh2 JNI 完成 TCP 连接 → 握手 → 主机密钥指纹 → 公钥认证（内存私钥），中文错误提示
 - **与 Git 联动**：不走 `GIT_SSH_COMMAND`，而是 libgit2 的 **`git_credential_ssh_key_memory_new` 内存凭据回调**，激活密钥自动用于 `ssh://` 与 SCP 风格地址
+- **项目列表可见**：项目卡片显示当前实际使用的 SSH 密钥名称；未配置 / 未激活时明确标注（当前 Git SSH 操作统一使用全局激活密钥）
 
 ### 2.6 编译构建（`feature_build`）
 

@@ -44,11 +44,15 @@ data class SshKeyMeta(
     val hasPassphrase: Boolean,
     /** 加密后的口令（AES-GCM Base64，空串表示无口令）。 */
     val passphraseBlob: String = "",
-) {
-    /** 是否为当前激活密钥（Git / 连接测试默认使用）。 */
-    var isActive: Boolean = false
-        internal set
-}
+    /**
+     * 是否为当前激活密钥（Git / 连接测试默认使用）。
+     *
+     * 必须放进主构造器：数据类 equals 只比较主构造器属性；若放在类体内，
+     * 仅激活状态变化时新旧 List 相等，StateFlow 会吞掉发射导致 UI 不刷新。
+     * 该字段由存储层按激活偏好派生，不写入密钥索引。
+     */
+    val isActive: Boolean = false,
+)
 
 /** 解密后的密钥材料（仅内存持有，不写日志）。 */
 data class SshKeyMaterial(
@@ -109,9 +113,10 @@ class SshKeyStore(
 
     suspend fun delete(id: String) {
         File(paths.sshKeys, "$id.key").delete()
-        persist(loadAll().filterNot { it.id == id })
+        val remaining = loadAll().filterNot { it.id == id }
+        persist(remaining)
         if (activeId() == id) {
-            dataStore.edit { it[KEY_ACTIVE] = loadAll().firstOrNull()?.id ?: "" }
+            dataStore.edit { it[KEY_ACTIVE] = remaining.firstOrNull()?.id ?: "" }
         }
         refresh()
     }
@@ -207,7 +212,8 @@ class SshKeyStore(
                         createdAt = obj.optLong("createdAt"),
                         hasPassphrase = obj.optBoolean("hasPassphrase"),
                         passphraseBlob = obj.optString("passphraseBlob"),
-                    ).apply { isActive = id == activeId },
+                        isActive = id == activeId,
+                    ),
                 )
             }
         }
