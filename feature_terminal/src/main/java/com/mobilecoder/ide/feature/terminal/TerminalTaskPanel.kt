@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,8 +47,8 @@ import androidx.compose.ui.unit.dp
  * 终端任务列表（位于终端渲染区与按键 / 输入区之间）：
  * 头部常驻显示条数，点击展开 / 收起；展开后限高滚动，终端区相应缩小。
  *
- * 每条任务只展示预览与四个动作（上移 / 下移 / 发送 / 删除），
- * 发送与排序都不自动触发其它任务。
+ * 每条任务展示预览与五个动作（取回编辑 / 上移 / 下移 / 发送 / 删除），
+ * 发送与排序都不自动触发其它任务；取回编辑会把任务移回输入框并聚焦。
  */
 @Composable
 internal fun TerminalTaskPanel(
@@ -56,6 +57,7 @@ internal fun TerminalTaskPanel(
     onToggle: () -> Unit,
     onMoveUp: (Int) -> Unit,
     onMoveDown: (Int) -> Unit,
+    onEdit: (Int) -> Unit,
     onSend: (Int) -> Unit,
     onDelete: (Int) -> Unit,
     onClearAll: () -> Unit,
@@ -144,6 +146,7 @@ internal fun TerminalTaskPanel(
                             lastIndex = tasks.lastIndex,
                             onMoveUp = { onMoveUp(index) },
                             onMoveDown = { onMoveDown(index) },
+                            onEdit = { onEdit(index) },
                             onSend = { onSend(index) },
                             onDelete = { onDelete(index) },
                         )
@@ -167,6 +170,7 @@ private fun TerminalTaskRow(
     lastIndex: Int,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onEdit: () -> Unit,
     onSend: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -194,6 +198,11 @@ private fun TerminalTaskRow(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 6.dp),
+        )
+        TaskActionButton(
+            icon = Icons.Default.Edit,
+            contentDescription = "编辑第 ${index + 1} 条任务",
+            onClick = onEdit,
         )
         TaskActionButton(
             icon = Icons.Default.ArrowUpward,

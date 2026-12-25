@@ -399,6 +399,15 @@ fun TerminalScreen(
         scope.launch { runCatching { TerminalTaskStore.update(projectKey, transform) } }
     }
 
+    /** 任务取回输入框重新编辑：从列表移除，避免编辑后再加入时重复。 */
+    fun editTask(index: Int) {
+        val task = tasks.getOrNull(index) ?: return
+        updateTasks { TerminalTaskStore.removeAt(it, index) }
+        input = programmaticInput(task)
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
+    }
+
     // ---- 历史命令下拉：点 ↑ 展开最近命令列表，点选回填输入框（不自动发送） ----
     var historyOpen by remember { mutableStateOf(false) }
     var historyItems by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -574,6 +583,7 @@ fun TerminalScreen(
             onToggle = { tasksExpanded = !tasksExpanded },
             onMoveUp = { index -> updateTasks { TerminalTaskStore.moveUp(it, index) } },
             onMoveDown = { index -> updateTasks { TerminalTaskStore.moveDown(it, index) } },
+            onEdit = { index -> editTask(index) },
             onSend = { index -> tasks.getOrNull(index)?.let { sendTask(it) } },
             onDelete = { index -> updateTasks { TerminalTaskStore.removeAt(it, index) } },
             onClearAll = { clearTasksConfirm = true },
