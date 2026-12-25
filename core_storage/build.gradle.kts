@@ -30,4 +30,6 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // 单测环境 org.json 是 mockable 桩：任务列表 JSON 编解码需要真实实现
+    testImplementation(libs.org.json)
 }

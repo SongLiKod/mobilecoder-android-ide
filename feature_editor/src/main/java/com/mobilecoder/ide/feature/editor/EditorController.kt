@@ -376,7 +376,7 @@ object EditorController {
         runCatching { PreviewController.setProject(path) }
     }
 
-    fun refreshTree() {
+    fun refreshTree(doneMessage: String? = null) {
         val root = _projectRoot.value ?: return
         val showHidden = _settings.value.showHiddenFiles
         scope.launch {
@@ -395,6 +395,7 @@ object EditorController {
                 // 普通刷新：保留用户展开状态，仅清掉已不存在目录的残留折叠项
                 _collapsedDirs.value = _collapsedDirs.value.intersect(dirs)
             }
+            if (doneMessage != null) showMessage(doneMessage)
         }
     }
 

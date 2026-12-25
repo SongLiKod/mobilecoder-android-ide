@@ -235,12 +235,12 @@ fun FileTreeDrawer(
         }
     }
     val importFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
         val dir = pendingImportDir
         pendingImportDir = null
-        if (uri != null && dir != null) {
-            EditorController.importFiles(dir, listOf(uri))
+        if (uris.isNotEmpty() && dir != null) {
+            EditorController.importFiles(dir, uris)
         }
     }
     val importFolderLauncher = rememberLauncherForActivityResult(
@@ -317,6 +317,32 @@ fun FileTreeDrawer(
                                     }
                                 },
                             )
+                            HorizontalDivider()
+                            // 根目录导入：不依赖先有目录行（空项目也能直接从项目根导入）
+                            DropdownMenuItem(
+                                text = { Text("导入文件…") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.FileUpload, contentDescription = null)
+                                },
+                                onClick = {
+                                    createMenuOpen = false
+                                    val root = rootPath ?: return@DropdownMenuItem
+                                    pendingImportDir = root
+                                    importFileLauncher.launch(arrayOf("*/*"))
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("导入文件夹…") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.FolderOpen, contentDescription = null)
+                                },
+                                onClick = {
+                                    createMenuOpen = false
+                                    val root = rootPath ?: return@DropdownMenuItem
+                                    pendingImportDir = root
+                                    importFolderLauncher.launch(null)
+                                },
+                            )
                         }
                     }
                     // 全部折叠 / 全部展开（互斥切换；新项目默认折叠态）
@@ -336,7 +362,9 @@ fun FileTreeDrawer(
                             contentDescription = if (anyExpanded) "全部折叠" else "全部展开",
                         )
                     }
-                    IconButton(onClick = { EditorController.refreshTree() }) {
+                    IconButton(
+                        onClick = { EditorController.refreshTree(doneMessage = "已刷新") },
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
                     IconButton(onClick = onDismiss) {
@@ -347,7 +375,7 @@ fun FileTreeDrawer(
                 if (rows.isEmpty()) {
                     EmptyState(
                         title = "项目暂无文件",
-                        subtitle = "可长按空白处新建文件",
+                        subtitle = "点右上角 + 新建或导入文件",
                         modifier = Modifier.weight(1f),
                     )
                 } else {

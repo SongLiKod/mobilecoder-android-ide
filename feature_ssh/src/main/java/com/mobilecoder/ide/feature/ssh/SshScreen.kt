@@ -115,8 +115,16 @@ fun SshScreen(modifier: Modifier = Modifier) {
                     notify = notify,
                     onActivated = {
                         scope.launch {
-                            withContext(Dispatchers.IO) { SshController.store()?.setActive(detailKey.id) }
-                            SshController.refresh()
+                            val ok = withContext(Dispatchers.IO) {
+                                val store = SshController.store() ?: return@withContext false
+                                runCatching { store.setActive(detailKey.id) }.isSuccess
+                            }
+                            if (ok) {
+                                SshController.refresh()
+                                notify("已切换激活密钥，Git 与连接测试将默认使用它")
+                            } else {
+                                notify("设置激活密钥失败，请重试")
+                            }
                         }
                     },
                 )
@@ -133,7 +141,8 @@ fun SshScreen(modifier: Modifier = Modifier) {
                         scope.launch {
                             busy = true
                             val ok = withContext(Dispatchers.IO) {
-                                runCatching { SshController.store()?.setActive(id) }.isSuccess
+                                val store = SshController.store() ?: return@withContext false
+                                runCatching { store.setActive(id) }.isSuccess
                             }
                             busy = false
                             if (ok) {

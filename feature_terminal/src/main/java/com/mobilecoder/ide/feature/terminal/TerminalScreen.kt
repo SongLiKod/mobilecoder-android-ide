@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +73,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -88,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -113,6 +116,8 @@ import com.mobilecoder.ide.core.common.ui.EmptyState
 import com.mobilecoder.ide.core.common.ui.isImeVisible
 import com.mobilecoder.ide.core.storage.AppStorage
 import com.mobilecoder.ide.core.storage.HistoryStore
+import com.mobilecoder.ide.core.storage.TerminalTask
+import com.mobilecoder.ide.core.storage.TerminalTaskStore
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -149,7 +154,7 @@ internal fun programmaticInput(next: String): TextFieldValue {
 /**
  * PRD 2.3「内置终端」页面。
  *
- * 布局：会话标签行 → 终端渲染区（weight 1）→ 按键行 → 命令输入框。
+ * 布局：会话标签行 → 终端渲染区（weight 1）→ 任务列表（可折叠）→ 按键行 → 命令输入框。
  * 不添加 bottomBar（外层 app 已有底部导航）。
  *
  *  - 多终端并行：标签切换（TerminalManager 进程级单例持有，导航切换不丢数据）；
@@ -158,6 +163,7 @@ internal fun programmaticInput(next: String): TextFieldValue {
  *  - 长按选中复制（SelectionContainer）、scrollback 竖向滚动 + 自动贴底；
  *  - 鼠标报告模式（TUI 开 `?1000/1002/1006`）下触摸转滚轮/点击发给程序，
  *    双指竖滑仍滚本地历史；未开启时手势行为不变；
+ *  - 任务列表：按项目持久化多条待发送命令，可排序、单条发送、删除 / 清空；
  *  - 溢出菜单：重命名 / 清屏 / 导出日志 / 关闭全部 / 常亮屏幕（不熄屏不锁屏）/ 显示或隐藏按键行。
  */
 @Composable
@@ -177,13 +183,16 @@ fun TerminalScreen(
 
     val active = sessions.firstOrNull { it.id == activeId } ?: sessions.firstOrNull()
 
-    // OSC 10/11 查询应答色：随主题 / 会话变化同步，opencode 这类 TUI 启动时
-    // 据此判断终端明暗，自动选择匹配主题（否则默认按深色终端渲染，浅色主题
-    // 下行尾未刷背景的单元格会露出容器底色，看起来像背景右缘不对齐）。
+    // OSC 10/11 查询应答色 + DEC mode 2031 颜色方案通知：随主题 / 会话变化同步。
+    // 新开的 TUI 通过 OSC 11 选明暗；已运行的 TUI（opencode 等订阅 2031 的程序）
+    // 收到 CSI ? 997 ; 1/2 n 后立即切换，不会停留在启动时的主题。
     LaunchedEffect(palette, sessions) {
         sessions.forEach { s ->
-            s.emulator.queriedForeground = palette.terminalForeground.rgb.toInt()
-            s.emulator.queriedBackground = palette.terminalBackground.rgb.toInt()
+            s.emulator.updateThemeColors(
+                foreground = palette.terminalForeground.rgb.toInt(),
+                background = palette.terminalBackground.rgb.toInt(),
+                dark = palette.isDark,
+            )
         }
     }
 
@@ -229,9 +238,16 @@ fun TerminalScreen(
             lineHeight = (fontSize * 1.2f).sp,
         )
     }
+    // 字符宽 / 统一行高 → cols/rows。
+    // 行高取常见回退字体（英文 / 中文 / emoji）里的最大值：TUI 网格要求每行等高，
+    // 若按基准 "M" 行高估算 rows，而中文 / emoji 行实际渲染更高，整屏会被撑高，
+    // 底部 1–2 行就会超出视口被裁掉（opencode 的底部输入框看不全）。
     val metrics = remember(textMeasurer, termStyle) {
-        val size = textMeasurer.measure("M", style = termStyle).size
-        Pair(size.width.coerceAtLeast(1), size.height.coerceAtLeast(1))
+        val width = textMeasurer.measure("M", style = termStyle).size.width.coerceAtLeast(1)
+        val height = listOf("M", "中", "\uD83D\uDE00")
+            .maxOf { textMeasurer.measure(it, style = termStyle).size.height }
+            .coerceAtLeast(1)
+        Pair(width, height)
     }
     var areaSize by remember { mutableStateOf(IntSize.Zero) }
     val cols = if (areaSize.width > 0) {
@@ -276,6 +292,14 @@ fun TerminalScreen(
     var keysForced by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val showKeys = keysForced ?: !imeVisible
 
+    // ---- 项目任务列表：按项目持久化；面板展开态仅本页记住 ----
+    val taskLists by TerminalTaskStore.lists.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { runCatching { TerminalTaskStore.ensureLoaded() } }
+    val projectKey = TerminalTaskStore.projectKey(projectPath)
+    val tasks = taskLists[projectKey].orEmpty()
+    var tasksExpanded by rememberSaveable { mutableStateOf(false) }
+    var clearTasksConfirm by remember { mutableStateOf(false) }
+
     // ---- 内联瞬时提示：显示在输入行正上方，到时自动消失（不弹窗、不用 Toast） ----
     var inlineHint by remember { mutableStateOf<InlineHint?>(null) }
     var inlineHintSeq by remember { mutableIntStateOf(0) }
@@ -294,6 +318,15 @@ fun TerminalScreen(
             durationMs = durationMs,
             seq = inlineHintSeq,
         )
+    }
+
+    /** 把文本按输入框提交语义送给指定会话：记入历史命令，再走拦截器 / 多行提交。 */
+    fun deliverToTerminal(text: String, session: TerminalSession) {
+        if (text.isNotBlank()) {
+            val line = text
+            scope.launch { runCatching { HistoryStore.add(line, HistoryStore.SOURCE_TERMINAL) } }
+        }
+        session.submitLine(text)
     }
 
     fun submitLine() {
@@ -325,11 +358,63 @@ fun TerminalScreen(
             if (rest.isNotEmpty()) session.submitLine(rest)
             return
         }
-        if (text.isNotBlank()) {
-            val line = text
-            scope.launch { runCatching { HistoryStore.add(line, HistoryStore.SOURCE_TERMINAL) } }
+        deliverToTerminal(text, session)
+    }
+
+    /** 任务列表单条发送：只发给当前活动会话，不影响其它任务与 Ctrl 临时态。 */
+    fun sendTask(text: String): Boolean {
+        val session = active
+        if (session == null) {
+            showInlineHint("没有可用的终端会话", isError = true)
+            return false
         }
-        session.submitLine(text)
+        val exit = session.exitCode.value
+        if (exit != null) {
+            showInlineHint("会话已退出（code=$exit），请先点击标签上的重启按钮。", isError = true)
+            return false
+        }
+        deliverToTerminal(text, session)
+        return true
+    }
+
+    fun addInputToTaskList() {
+        val task = TerminalTaskStore.normalizeTask(input.text)
+        if (task == null) {
+            showInlineHint("输入为空，无法加入任务列表", isError = true, durationMs = 2000L)
+            return
+        }
+        val fullHint = "任务列表已满（最多 ${TerminalTaskStore.MAX_TASKS} 条）"
+        if (tasks.size >= TerminalTaskStore.MAX_TASKS) {
+            showInlineHint(fullHint, isError = true)
+            return
+        }
+        input = TextFieldValue("")
+        scope.launch {
+            val added = runCatching { TerminalTaskStore.addTask(projectKey, task) }.getOrDefault(false)
+            if (!added) {
+                if (input.text.isEmpty()) input = programmaticInput(task)
+                showInlineHint(fullHint, isError = true)
+            }
+        }
+    }
+
+    fun updateTasks(transform: (List<TerminalTask>) -> List<TerminalTask>) {
+        scope.launch { runCatching { TerminalTaskStore.update(projectKey, transform) } }
+    }
+
+    /** 复制任务全文到剪贴板。 */
+    fun copyTask(text: String) {
+        clipboard.setText(AnnotatedString(text))
+        showInlineHint("已复制任务", durationMs = 2000L)
+    }
+
+    /** 任务取回输入框重新编辑：从列表移除，避免编辑后再加入时重复；重新加入后恢复未发送。 */
+    fun editTask(index: Int) {
+        val task = tasks.getOrNull(index)?.text ?: return
+        updateTasks { TerminalTaskStore.removeAt(it, index) }
+        input = programmaticInput(task)
+        runCatching { focusRequester.requestFocus() }
+        keyboard?.show()
     }
 
     // ---- 历史命令下拉：点 ↑ 展开最近命令列表，点选回填输入框（不自动发送） ----
@@ -399,71 +484,75 @@ fun TerminalScreen(
                     )
                 }
             }
-            IconButton(onClick = { menuOpen = true }) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "更多操作",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("重命名") },
-                    onClick = {
-                        menuOpen = false
-                        renameText = active?.title?.value ?: ""
-                        renameOpen = true
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("清屏") },
-                    onClick = {
-                        menuOpen = false
-                        active?.emulator?.clearAll()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("导出日志") },
-                    onClick = {
-                        menuOpen = false
-                        val file = active?.let { TerminalManager.exportLog(it) }
-                        if (file != null) {
-                            TerminalManager.showNotice("日志已导出：\n${file.absolutePath}")
-                        } else {
-                            TerminalManager.showNotice("导出失败：没有可导出的终端日志或写入失败。")
-                        }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("关闭全部") },
-                    onClick = {
-                        menuOpen = false
-                        closeAllConfirm = true
-                    },
-                )
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text("常亮屏幕") },
-                    trailingIcon = {
-                        if (screenOn) {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = "已开启",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                    onClick = {
-                        // 菜单保持展开：勾选状态即时可见（与「按键行」项一致）
-                        screenOn = !screenOn
-                        val next = screenOn
-                        scope.launch { runCatching { AppStorage.preferences.setTerminalScreenOn(next) } }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(if (showKeys) "隐藏按键行" else "显示按键行") },
-                    onClick = { keysForced = !showKeys },
-                )
+            // 溢出菜单锚定在右上角按钮下方：DropdownMenu 必须与触发按钮同处一个 Box，
+            // 否则直接挂在整行 Row 下会以行起点为锚点、弹到左侧
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "更多操作",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("重命名") },
+                        onClick = {
+                            menuOpen = false
+                            renameText = active?.title?.value ?: ""
+                            renameOpen = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("清屏") },
+                        onClick = {
+                            menuOpen = false
+                            active?.emulator?.clearAll()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("导出日志") },
+                        onClick = {
+                            menuOpen = false
+                            val file = active?.let { TerminalManager.exportLog(it) }
+                            if (file != null) {
+                                TerminalManager.showNotice("日志已导出：\n${file.absolutePath}")
+                            } else {
+                                TerminalManager.showNotice("导出失败：没有可导出的终端日志或写入失败。")
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("关闭全部") },
+                        onClick = {
+                            menuOpen = false
+                            closeAllConfirm = true
+                        },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("常亮屏幕") },
+                        trailingIcon = {
+                            if (screenOn) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "已开启",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        },
+                        onClick = {
+                            // 菜单保持展开：勾选状态即时可见（与「按键行」项一致）
+                            screenOn = !screenOn
+                            val next = screenOn
+                            scope.launch { runCatching { AppStorage.preferences.setTerminalScreenOn(next) } }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (showKeys) "隐藏按键行" else "显示按键行") },
+                        onClick = { keysForced = !showKeys },
+                    )
+                }
             }
         }
 
@@ -489,10 +578,31 @@ fun TerminalScreen(
                     style = termStyle,
                     availableWidthPx = areaSize.width,
                     cellWidthPx = metrics.first,
+                    cellHeightPx = metrics.second,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
+
+        // ---------------- 任务列表 ----------------
+        // 位于终端区与输入区之间：展开时终端区收缩，输入框始终可用
+        TerminalTaskPanel(
+            tasks = tasks,
+            expanded = tasksExpanded,
+            onToggle = { tasksExpanded = !tasksExpanded },
+            onMoveUp = { index -> updateTasks { TerminalTaskStore.moveUp(it, index) } },
+            onMoveDown = { index -> updateTasks { TerminalTaskStore.moveDown(it, index) } },
+            onEdit = { index -> editTask(index) },
+            onCopy = { index -> tasks.getOrNull(index)?.let { copyTask(it.text) } },
+            onSend = { index ->
+                val task = tasks.getOrNull(index)
+                if (task != null && sendTask(task.text)) {
+                    updateTasks { TerminalTaskStore.markSent(it, index) }
+                }
+            },
+            onDelete = { index -> updateTasks { TerminalTaskStore.removeAt(it, index) } },
+            onClearAll = { clearTasksConfirm = true },
+        )
 
         // ---------------- 底部按键行 ----------------
         // ④ 键盘弹出时自动收起（终端渲染区立刻多出整行），溢出菜单可手动固定显隐
@@ -725,6 +835,20 @@ fun TerminalScreen(
                     }
                 },
             )
+            // 加入列表：当前输入框内容追加到项目任务列表末尾（不发送），
+            // 清空输入框；队列已满时异步恢复文本并给内联提示
+            TextButton(
+                onClick = { addInputToTaskList() },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) {
+                Text(
+                    text = "加入列表",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
             IconButton(
                 onClick = {
                     keyboard?.show()
@@ -796,6 +920,21 @@ fun TerminalScreen(
             onConfirm = {
                 closeAllConfirm = false
                 TerminalManager.closeAll()
+            },
+            dismissLabel = "取消",
+            destructive = true,
+        )
+    }
+    if (clearTasksConfirm) {
+        AppAlertDialog(
+            title = "清空任务列表",
+            message = "确定清空当前项目的全部任务吗？",
+            onDismiss = { clearTasksConfirm = false },
+            confirmLabel = "清空",
+            onConfirm = {
+                clearTasksConfirm = false
+                tasksExpanded = false
+                updateTasks { emptyList() }
             },
             dismissLabel = "取消",
             destructive = true,
@@ -897,6 +1036,7 @@ private fun TerminalViewport(
     style: TextStyle,
     availableWidthPx: Int,
     cellWidthPx: Int,
+    cellHeightPx: Int,
     modifier: Modifier = Modifier,
 ) {
     val emulator = session.emulator
@@ -914,7 +1054,9 @@ private fun TerminalViewport(
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            last < 0 || last >= info.totalItemsCount - 2
+            // 必须真正看到最后一行才算贴底：旧容差 -2 在底部被裁掉 1–2 行时
+            // 会误判「已在底部」，于是不再追底，缺口一直留着
+            last < 0 || last >= info.totalItemsCount - 1
         }
     }
     var prevTotal by remember { mutableIntStateOf(total) }
@@ -956,6 +1098,7 @@ private fun TerminalViewport(
                     style = style,
                     availableWidthPx = availableWidthPx,
                     cellWidthPx = cellWidthPx,
+                    cellHeightPx = cellHeightPx,
                     textMeasurer = textMeasurer,
                 )
             }
@@ -1106,21 +1249,21 @@ private fun TerminalLineText(
     style: TextStyle,
     availableWidthPx: Int,
     cellWidthPx: Int,
+    cellHeightPx: Int,
     textMeasurer: TextMeasurer,
 ) {
     val pieces = remember(line, palette, isCursorLine, style) {
         buildTerminalLinePieces(line, palette, isCursorLine, style)
     }
-    // 分段自然宽度 / 高度：与 Text 同一套测量（TextMeasurer 自带缓存）；空段跳过测量
+    // 分段自然宽度：与 Text 同一套测量（TextMeasurer 自带缓存）；空段跳过测量
     val sizes = remember(pieces, textMeasurer, style) {
         pieces.map {
             if (it.text.isEmpty()) IntSize.Zero else textMeasurer.measure(it.text, it.style).size
         }
     }
-    val rowHeightPx = remember(style, textMeasurer) {
-        textMeasurer.measure("M", style).size.height.coerceAtLeast(1)
-    }
-    val heightPx = maxOf(rowHeightPx, sizes.maxOfOrNull { it.height } ?: 0)
+    // 行高固定为网格行高（rows 就是用同一数值算出来的），不能用本行文本自然高度：
+    // 中文 / emoji 回退字体会把某行撑高，累积后整屏超出视口、底部被裁
+    val heightPx = cellHeightPx.coerceAtLeast(1)
 
     // 自然宽度：分段栅格末端 与 字形实际末端 取大者（超宽行整体压缩用）
     val gridEndPx = pieces.lastOrNull()?.let { (it.startCol + it.cells) * cellWidthPx } ?: 0
@@ -1136,7 +1279,8 @@ private fun TerminalLineText(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(with(density) { heightPx.toDp() }),
+            .height(with(density) { heightPx.toDp() })
+            .clipToBounds(),
     ) {
         // 背景块：先画（Canvas 是第一个子节点，文本盖在其上）；按整格铺，右缘严格对齐
         Canvas(modifier = Modifier.matchParentSize()) {

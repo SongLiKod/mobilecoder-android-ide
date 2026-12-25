@@ -218,6 +218,32 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
     var queriedForeground: Int = -1
     var queriedBackground: Int = -1
 
+    /** DEC private mode 2031：应用订阅颜色方案变更通知（CSI ? 2031 h / l）。 */
+    private var colorSchemeReporting = false
+
+    /** 当前主题是否为深色（boolean → mode 2031 上报值 1=深色 / 2=浅色）。 */
+    private var colorSchemeDark: Boolean = true
+
+    /**
+     * 渲染层主题变化时同步：更新 OSC 10/11 应答色，并在深浅变化时向已订阅
+     * DEC mode 2031 的程序推送 `CSI ? 997 ; 1 n`（深色）/ `; 2 n`（浅色），
+     * 让已打开的 TUI（opencode 等）无需重启即跟随应用主题切换。
+     */
+    fun updateThemeColors(foreground: Int, background: Int, dark: Boolean) {
+        queriedForeground = foreground
+        queriedBackground = background
+        val schemeChanged = dark != colorSchemeDark
+        colorSchemeDark = dark
+        if (schemeChanged) notifyColorScheme()
+    }
+
+    /** 向订阅了 mode 2031 的程序告知当前颜色方案；未订阅时不写任何字节。 */
+    private fun notifyColorScheme() {
+        if (!colorSchemeReporting) return
+        val code = if (colorSchemeDark) 1 else 2
+        onResponse?.invoke("\u001b[?997;${code}n")
+    }
+
     private val mouseModes = HashSet<Int>() // 已开启的鼠标报告模式（1000/1002/1003）
     private var mouseSgr = false // SGR 编码（1006）
     private val _mouseMode = MutableStateFlow(TerminalMouseMode())
@@ -598,7 +624,10 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
 
     /** 清屏 + 清 scrollback + 复位（溢出菜单「清屏」）。 */
     fun clearAll() {
+        // 清屏不是重置终端：保留 mode 2031 订阅，避免正在运行的 TUI 收不到主题切换
+        val reporting = colorSchemeReporting
         fullReset()
+        colorSchemeReporting = reporting
         scrollback.clear()
         grid.forEach { it.clear() }
         altGridOrNull()?.forEach { it.clear() }
@@ -1070,6 +1099,7 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         resetTabStops()
         mouseModes.clear()
         mouseSgr = false
+        colorSchemeReporting = false
         publishMouseMode()
     }
 
@@ -1116,6 +1146,14 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
         // DECSTR：CSI ! p
         if (csiInter == '!' && final == 'p') {
             softReset()
+            return
+        }
+        // DECRQM：CSI ? Pd $ p —— 查询 DEC private mode 状态（重点支持 2031）
+        if (csiInter == '$' && final == 'p') {
+            if (privateMark == '?' && rawParam(0, -1) == 2031) {
+                val status = if (colorSchemeReporting) 1 else 2
+                onResponse?.invoke("\u001b[?2031;${status}\$y")
+            }
             return
         }
         when (final) {
@@ -1190,6 +1228,11 @@ class TerminalEmulator(initialCols: Int = 80, initialRows: Int = 24) {
                     1006 -> {
                         mouseSgr = enable
                         publishMouseMode()
+                    }
+                    2031 -> {
+                        colorSchemeReporting = enable
+                        // 启用订阅即先上报一次当前方案（不依赖后续主题变化）
+                        if (enable) notifyColorScheme()
                     }
                     else -> Unit // 括号粘贴等模式：忽略但接受
                 }
