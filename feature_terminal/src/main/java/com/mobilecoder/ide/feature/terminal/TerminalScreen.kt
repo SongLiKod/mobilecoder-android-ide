@@ -115,6 +115,7 @@ import com.mobilecoder.ide.core.common.ui.EmptyState
 import com.mobilecoder.ide.core.common.ui.isImeVisible
 import com.mobilecoder.ide.core.storage.AppStorage
 import com.mobilecoder.ide.core.storage.HistoryStore
+import com.mobilecoder.ide.core.storage.TerminalTask
 import com.mobilecoder.ide.core.storage.TerminalTaskStore
 import kotlin.math.abs
 import kotlin.math.pow
@@ -360,18 +361,19 @@ fun TerminalScreen(
     }
 
     /** 任务列表单条发送：只发给当前活动会话，不影响其它任务与 Ctrl 临时态。 */
-    fun sendTask(text: String) {
+    fun sendTask(text: String): Boolean {
         val session = active
         if (session == null) {
             showInlineHint("没有可用的终端会话", isError = true)
-            return
+            return false
         }
         val exit = session.exitCode.value
         if (exit != null) {
             showInlineHint("会话已退出（code=$exit），请先点击标签上的重启按钮。", isError = true)
-            return
+            return false
         }
         deliverToTerminal(text, session)
+        return true
     }
 
     fun addInputToTaskList() {
@@ -395,13 +397,13 @@ fun TerminalScreen(
         }
     }
 
-    fun updateTasks(transform: (List<String>) -> List<String>) {
+    fun updateTasks(transform: (List<TerminalTask>) -> List<TerminalTask>) {
         scope.launch { runCatching { TerminalTaskStore.update(projectKey, transform) } }
     }
 
-    /** 任务取回输入框重新编辑：从列表移除，避免编辑后再加入时重复。 */
+    /** 任务取回输入框重新编辑：从列表移除，避免编辑后再加入时重复；重新加入后恢复未发送。 */
     fun editTask(index: Int) {
-        val task = tasks.getOrNull(index) ?: return
+        val task = tasks.getOrNull(index)?.text ?: return
         updateTasks { TerminalTaskStore.removeAt(it, index) }
         input = programmaticInput(task)
         runCatching { focusRequester.requestFocus() }
@@ -584,7 +586,12 @@ fun TerminalScreen(
             onMoveUp = { index -> updateTasks { TerminalTaskStore.moveUp(it, index) } },
             onMoveDown = { index -> updateTasks { TerminalTaskStore.moveDown(it, index) } },
             onEdit = { index -> editTask(index) },
-            onSend = { index -> tasks.getOrNull(index)?.let { sendTask(it) } },
+            onSend = { index ->
+                val task = tasks.getOrNull(index)
+                if (task != null && sendTask(task.text)) {
+                    updateTasks { TerminalTaskStore.markSent(it, index) }
+                }
+            },
             onDelete = { index -> updateTasks { TerminalTaskStore.removeAt(it, index) } },
             onClearAll = { clearTasksConfirm = true },
         )

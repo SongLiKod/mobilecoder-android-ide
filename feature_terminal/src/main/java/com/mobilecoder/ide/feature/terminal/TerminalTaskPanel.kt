@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -32,6 +33,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,17 +47,19 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mobilecoder.ide.core.storage.TerminalTask
 
 /**
  * 终端任务列表（位于终端渲染区与按键 / 输入区之间）：
  * 头部常驻显示条数，点击展开 / 收起；展开后限高滚动，终端区相应缩小。
  *
  * 每条任务展示预览与五个动作（取回编辑 / 上移 / 下移 / 发送 / 删除），
- * 发送与排序都不自动触发其它任务；取回编辑会把任务移回输入框并聚焦。
+ * 发送与排序都不自动触发其它任务；取回编辑会把任务移回输入框并聚焦；
+ * 已发送任务带勾选标识，点击任务预览可查看全文（长命令不再只能看截断预览）。
  */
 @Composable
 internal fun TerminalTaskPanel(
-    tasks: List<String>,
+    tasks: List<TerminalTask>,
     expanded: Boolean,
     onToggle: () -> Unit,
     onMoveUp: (Int) -> Unit,
@@ -65,6 +72,7 @@ internal fun TerminalTaskPanel(
 ) {
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val maxListHeight = (screenHeightDp * 0.3f).dp.coerceIn(120.dp, 240.dp)
+    var viewingTaskText by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -149,6 +157,7 @@ internal fun TerminalTaskPanel(
                             onEdit = { onEdit(index) },
                             onSend = { onSend(index) },
                             onDelete = { onDelete(index) },
+                            onView = { viewingTaskText = task.text },
                         )
                         if (index < tasks.lastIndex) {
                             HorizontalDivider(
@@ -161,18 +170,23 @@ internal fun TerminalTaskPanel(
             }
         }
     }
+
+    viewingTaskText?.let { text ->
+        TerminalTaskDetailDialog(taskText = text, onDismiss = { viewingTaskText = null })
+    }
 }
 
 @Composable
 private fun TerminalTaskRow(
     index: Int,
-    task: String,
+    task: TerminalTask,
     lastIndex: Int,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onEdit: () -> Unit,
     onSend: () -> Unit,
     onDelete: () -> Unit,
+    onView: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -188,17 +202,37 @@ private fun TerminalTaskRow(
             textAlign = TextAlign.End,
             modifier = Modifier.width(22.dp),
         )
-        Text(
-            // 多行任务：换行符显示成 ⏎，单行预览里看清块结构（与历史命令下拉一致）
-            text = task.replace("\n", " ⏎ "),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier = Modifier
                 .weight(1f)
+                .clickable(onClickLabel = "查看全文", onClick = onView)
                 .padding(horizontal = 6.dp),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (task.sent) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "已发送",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .size(14.dp),
+                )
+            }
+            Text(
+                // 多行任务：换行符显示成 ⏎，单行预览里看清块结构（与历史命令下拉一致）
+                text = task.text.replace("\n", " ⏎ "),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = if (task.sent) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
         TaskActionButton(
             icon = Icons.Default.Edit,
             contentDescription = "编辑第 ${index + 1} 条任务",
