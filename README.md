@@ -182,6 +182,18 @@ MobileCoder = 代码编辑器 + 内置完整终端 + proot Linux 环境
 
 检查 GitHub Releases（`SongLiKod/mobilecoder-android-ide`）→ 语义化版本比较 → 按已装变体选择 debug/release APK 资产 → SHA-256 摘要校验 → `PackageInstaller` 会话安装（含用户确认页回跳）；进度可取消，403 限流 / 404 无 Release 均有中文提示。
 
+### 2.12 Android 签名管理（`feature_signing`）
+
+- **多证书中心**：新建 / 导入（PKCS12，JKS 视系统支持）/ 多证书列表 / 详情 / 设为默认 / 删除（自动解除受影响项目关联并回落默认）
+- **文件名字段**：每张证书独立保存 keystore 文件名（如 `flowget-release.jks`），与别名 alias、显示备注分开；导入自动带出，详情可修改，导出按该文件名落盘
+- **进程内生成**：RSA 2048 / 4096 + 自签 X.509 v3 证书 + PKCS12 keystore（`.jks`），不依赖 JDK / proot；keystore 与密码经 AES-GCM 加密落盘（`files/signing/`），明文只在导出 / 构建租约期间存在
+- **Base64 / 导出 / CI**：按需生成单行 Base64、导出 keystore 到 `Download/MobileCoder/`、复制密码与 4 项 CI Secret（`ANDROID_KEYSTORE_BASE64` 等，均二次确认）
+- **项目关联**：项目长按「签名证书」可选「跟随默认 / 指定证书 / 不使用签名」；构建页显示当前生效签名；**关联后 Debug 与 Release 均使用该证书打包**
+- **全通道自动签名**：构建页、终端内手敲 `./gradlew` / `gradle`、终端里的 opencode 等 AI CLI、内置 AI `run_command`、Flutter 等嵌套 Gradle 工程统一生效：
+  - `SigningRuntime` 在活跃构建 / 终端 / AI 命令期间把关联证书临时物化到 `cache/mc-signing/<certId>.jks`（0600），并写运行时注册表 `files/.signing/runtime.json`（+ `runtime.tsv`），租约释放即移除注册表条目，App 启动清理残留；
+  - App 管理的全局 Gradle init script（`files/.gradle/init.d/mobilecoder-signing.gradle`）按 Gradle 项目根路径前缀匹配注册表，自动创建 `signingConfigs.mobilecoder` 并赋给全部 buildType（覆盖项目原有配置），不修改项目文件；
+  - `files/bin/apksigner` 包装脚本在项目目录直接调用 apksigner 时自动补齐 `--ks` / 密码参数（已显式传 `--ks` 则透传）；终端切到未关联项目不会误用其它项目证书
+
 ---
 
 ## 3. 系统架构
@@ -197,6 +209,7 @@ mobilecoder-android-ide
 ├── feature_terminal   # 内置终端（PTY / 模拟器 / 前台服务）
 ├── feature_git        # Git 图形界面 + 进程内 git CLI（GitCli/GitController）
 ├── feature_ssh        # SSH 密钥生成/导入/测试
+├── feature_signing    # Android 签名证书中心（生成/导入/Base64/项目关联）
 ├── feature_build      # Gradle 构建、环境中心、软件市场、APK 动作
 ├── feature_ai         # AI 对话助手与工具调用
 ├── feature_history    # 记录页
@@ -238,6 +251,7 @@ mobilecoder-android-ide
 - `core_common` 不依赖任何项目模块（最底层横切层）
 - `core_storage → core_common`（实现主题持久化接口）
 - 所有 `feature_* → core_common + core_storage`；feature 之间的跨模块依赖只保留三处：`feature_git → feature_ssh`（预留路由）、`feature_editor → feature_preview`（编辑器侧边栏的预览窗格，仅内部使用）、`feature_preview → feature_build`（复用 `BuildEnvironment` / `EnvKind` 做 Node + Linux 环境体检与 proot 执行）
+- `feature_signing` 仅依赖 `core_common + core_storage`；`feature_build / feature_ai / feature_terminal` 通过 `core_storage.SigningRuntime` 接入签名，不新增 feature 间依赖
 - `app` 汇总全部模块，负责导航与全局状态
 
 ### 3.3 关键全局单例（object + StateFlow，无 DI 框架）
@@ -414,6 +428,7 @@ mobilecoder-android-ide/
 ├── feature_terminal/  # 终端（Session/Manager/Emulator/Interceptor/Mouse/Screen/Service）
 ├── feature_git/       # Git（Controller/Cli/Porcelain/Models/Text/Diff/各 Tab/Screen）
 ├── feature_ssh/       # SSH（KeyFactory/KeyStore 桥/Controller/Dialogs/Detail/Tester/Screen）
+├── feature_signing/   # 签名（KeyGenerator/Controller/Actions/Screen/Detail/Dialogs）
 ├── feature_build/     # 构建（Runner/Environment/Downloader/Rootfs/Market/ApkActions/Screen）
 ├── feature_ai/        # AI（Client/Controller/Models/Tools/Screen）
 ├── feature_history/   # 记录页（HistoryScreen）
@@ -444,7 +459,7 @@ mobilecoder-android-ide/
 
 | 库 | 版本 | 用途 |
 | --- | --- | --- |
-| `org.bouncycastle:bcprov-jdk18on` | 1.78.1 | SSH 密钥生成（RSA/Ed25519） |
+| `org.bouncycastle:bcprov-jdk18on` | 1.78.1 | SSH 密钥生成（RSA/Ed25519）；Android 签名自签 X.509 证书 ASN.1 构造 |
 | `org.tukaani:xz` | 1.9 | 解 `.deb` 的 `data.tar.xz`（proot 安装） |
 | libgit2（源码静态编译） | 1.8.0 | Git 后端（`USE_SSH=libssh2`、`USE_HTTPS=mbedTLS`） |
 | libssh2（源码静态编译） | 1.11.1 | Git SSH 传输 + 连接测试（`CRYPTO_BACKEND=mbedTLS`） |
@@ -528,7 +543,7 @@ App 内构建 / 软件市场需要一次性准备运行环境（在「环境中�
 ./gradlew testDebugUnitTest
 ```
 
-- **55 个测试类，408 个 `@Test` 用例**（纯 JVM 单测，JUnit4 + kotlinx-coroutines-test）
+- **69 个测试类，536 个 `@Test` 用例**（纯 JVM 单测，JUnit4 + kotlinx-coroutines-test）
 - 覆盖重点：
 
 | 模块 | 测试 | 关注点 |
@@ -539,6 +554,7 @@ App 内构建 / 软件市场需要一次性准备运行环境（在「环境中�
 | feature_preview | PreviewSupportTest | 预览形态判定（dev 脚本优先于 index.html）、回环地址归一与外链排除、保存刷新过滤 |
 | feature_terminal | CommandInterceptorTest / EmulatorResizeTest / MouseTest / KeepAliveTest | 拦截状态机、resize 不丢内容、鼠标序列、通知 ID 不冲突 |
 | feature_git | GitTextTest / GitPorcelainTest / BranchFramesTest / DeleteTargetTest / RegistrationTest | 输出文案对齐真 git、帧解析兼容、路径逃逸、拦截注册 |
+| feature_signing | SigningKeyGeneratorTest | PKCS12 生成可加载、自签证书校验、跨 2050 有效期、Base64 还原、导入解析、非法输入拒绝 |
 | feature_build | MarketInstallerTest / RootfsManagerTest / EnvDownloaderSourceTest / ArchiveExtractor* 等 8 个 | 安装脚本阶段标记、镜像回退、zip-slip 防护、真源魔数校验 |
 | app | UpdateSourceTest / AboutContentTest | 手写 JSON 解析、版本比较、声明文案锁定 |
 
@@ -573,6 +589,10 @@ App 内构建 / 软件市场需要一次性准备运行环境（在「环境中�
 │   ├── .gradle/             # GRADLE_USER_HOME
 │   ├── linux/               # proot + Ubuntu rootfs（rootfs/ bin/ lib/ marker）
 │   ├── ssh_keys/            # AES-GCM 加密的 SSH 私钥（<id>.key）
+│   ├── signing/             # AES-GCM 加密的 Android 签名证书密文（<id>.keystore）
+│   ├── .signing/            # 运行时签名注册表（runtime.json / runtime.tsv，仅活跃租约期间存在）
+│   ├── .gradle/init.d/      # App 管理的 Gradle init script（mobilecoder-signing.gradle）
+│   ├── bin/apksigner        # App 管理的 apksigner 包装脚本（自动补项目关联证书参数）
 │   ├── ai/sessions.json     # AI 会话
 │   ├── logs/                # 终端日志导出、构建日志
 │   ├── build_history.json   # 最近 10 条构建历史
@@ -580,6 +600,7 @@ App 内构建 / 软件市场需要一次性准备运行环境（在「环境中�
 ├── cache/
 │   ├── tmp/                 # TMPDIR（Android 无 /tmp，proot 依赖它）
 │   ├── envdl/               # 环境组件下载暂存
+│   ├── mc-signing/          # 签名租约期间物化的临时 keystore（0600，App 启动清理）
 │   ├── certs/               # 解压出的 cacert.pem
 │   └── update/update.apk    # 自升级下载暂存
 └── datastore/               # DataStore：主题、项目索引、SSH 索引、全部偏好设置

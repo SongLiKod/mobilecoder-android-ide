@@ -35,7 +35,16 @@ data class ProjectMeta(
     val lastOpenedAt: Long,
     /** 该项目绑定的 SSH 密钥 id；空串表示跟随全局激活密钥。 */
     val sshKeyId: String = "",
+    /**
+     * 该项目关联的 Android 签名证书 id：
+     * 空串 = 跟随全局默认证书；[SIGNING_NONE] = 不自动签名；其它 = 显式关联的证书 id。
+     */
+    val signingKeyId: String = "",
 ) {
+    companion object {
+        /** 项目显式选择「不使用签名」时的占位值（与「跟随默认」的空串区分）。 */
+        const val SIGNING_NONE = "none"
+    }
     fun absolutePathOf(root: File): File = File(root, relativePath)
 }
 
@@ -109,6 +118,15 @@ class ProjectRepository(
         val metas = list()
         val target = metas.firstOrNull { it.relativePath == relativePath } ?: return null
         val updated = target.copy(sshKeyId = keyId.trim())
+        persist(metas.map { if (it.relativePath == relativePath) updated else it })
+        return updated
+    }
+
+    /** 修改项目关联的签名证书；[keyId] 空串跟随默认，[ProjectMeta.SIGNING_NONE] 不使用。 */
+    suspend fun setSigningKey(relativePath: String, keyId: String): ProjectMeta? {
+        val metas = list()
+        val target = metas.firstOrNull { it.relativePath == relativePath } ?: return null
+        val updated = target.copy(signingKeyId = keyId.trim())
         persist(metas.map { if (it.relativePath == relativePath) updated else it })
         return updated
     }
@@ -388,7 +406,8 @@ class ProjectRepository(
                     .put("template", meta.template.name)
                     .put("createdAt", meta.createdAt)
                     .put("lastOpenedAt", meta.lastOpenedAt)
-                    .put("sshKeyId", meta.sshKeyId),
+                    .put("sshKeyId", meta.sshKeyId)
+                    .put("signingKeyId", meta.signingKeyId),
             )
         }
         dataStore.edit { it[KEY_PROJECTS] = array.toString() }
@@ -407,6 +426,7 @@ class ProjectRepository(
                         createdAt = obj.optLong("createdAt"),
                         lastOpenedAt = obj.optLong("lastOpenedAt"),
                         sshKeyId = obj.optString("sshKeyId"),
+                        signingKeyId = obj.optString("signingKeyId"),
                     ),
                 )
             }

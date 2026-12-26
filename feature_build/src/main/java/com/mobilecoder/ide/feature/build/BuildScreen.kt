@@ -72,6 +72,8 @@ import com.mobilecoder.ide.core.common.theme.LocalAppPalette
 import com.mobilecoder.ide.core.common.ui.EmptyState
 import com.mobilecoder.ide.core.common.ui.SectionHeader
 import com.mobilecoder.ide.core.storage.AppStorage
+import com.mobilecoder.ide.core.storage.ProjectMeta
+import com.mobilecoder.ide.core.storage.SigningKeyMeta
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,6 +107,7 @@ import kotlinx.coroutines.launch
 fun BuildScreen(
     projectPath: String,
     onOpenEnvironment: (startOnMarket: Boolean) -> Unit = {},
+    onOpenSigning: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -124,6 +127,13 @@ fun BuildScreen(
     val artifacts by BuildRunner.artifacts.collectAsStateWithLifecycle()
     val history by BuildRunner.history.collectAsStateWithLifecycle()
     val envStatus by BuildEnvironment.status.collectAsStateWithLifecycle()
+    val signingKeys by AppStorage.signingKeys.keys.collectAsStateWithLifecycle()
+    var projectMeta by remember(projectPath) { mutableStateOf<ProjectMeta?>(null) }
+
+    LaunchedEffect(projectPath, signingKeys) {
+        runCatching { AppStorage.signingKeys.refresh() }
+        projectMeta = runCatching { AppStorage.projects.findByAbsolutePath(projectPath) }.getOrNull()
+    }
 
     var variant by rememberSaveable(projectPath) { mutableStateOf("debug") }
     var clean by rememberSaveable { mutableStateOf(false) }
@@ -182,6 +192,13 @@ fun BuildScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
             profile.hint?.let { hint -> HintCard(hint = hint) }
+            if (profile.kind == ProjectKind.ANDROID_APP) {
+                BuildSigningRow(
+                    projectMeta = projectMeta,
+                    signingKeys = signingKeys,
+                    onClick = onOpenSigning,
+                )
+            }
 
             // ---------------- 构建选项行：变体（仅安卓）+ Clean + 高级选项（仅 Gradle） ----------------
             if (usesGradle) {
@@ -564,6 +581,63 @@ private fun profileSummary(profile: ProjectProfile, status: EnvStatus?): String 
     }
     append(" · 产物：")
     append(profile.artifactLabel)
+}
+
+/** 项目当前生效的 Android 签名（关联证书 > 跟随默认 > 不使用 / 未配置）。 */
+@Composable
+private fun BuildSigningRow(
+    projectMeta: ProjectMeta?,
+    signingKeys: List<SigningKeyMeta>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val defaultKey = signingKeys.firstOrNull { it.isActive }
+    val bound = projectMeta?.signingKeyId.orEmpty()
+    val disabled = bound == ProjectMeta.SIGNING_NONE
+    val effective: SigningKeyMeta? = when {
+        disabled -> null
+        bound.isNotBlank() -> signingKeys.firstOrNull { it.id == bound }
+        else -> defaultKey
+    }
+    val status = when {
+        disabled -> "不使用自动签名"
+        effective != null -> "${effective.name.ifBlank { effective.alias }}（${if (bound.isNotBlank()) "项目关联" else "默认"}）"
+        else -> "未配置签名"
+    }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "签名：$status",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (effective != null) "Release / Debug 均使用此证书打包" else "点击管理签名证书",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = "管理签名证书",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** 补充引导卡（Flutter / Python / 未识别类型等的完整构建提示）。 */
