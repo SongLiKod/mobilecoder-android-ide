@@ -202,7 +202,7 @@ private fun SigningKeyCard(meta: SigningKeyMeta, onOpen: () -> Unit) {
                 }
             }
             Text(
-                text = "${meta.alias} · ${meta.algorithm} ${meta.keyBits} · 有效期至 ${formatDate(meta.notAfter)}",
+                text = "${SigningKeyGenerator.fileNameOf(meta)} · ${meta.alias} · ${meta.algorithm} ${meta.keyBits} · 有效期至 ${formatDate(meta.notAfter)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

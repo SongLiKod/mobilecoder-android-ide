@@ -50,6 +50,7 @@ internal fun GenerateSigningDialog(
     val context = LocalContext.current
 
     var name by remember { mutableStateOf("") }
+    var fileName by remember { mutableStateOf("") }
     var alias by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -79,6 +80,15 @@ internal fun GenerateSigningDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("名称（备注）") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("keystore 文件名") },
+                    placeholder = { Text("留空使用 别名.jks") },
                     singleLine = true,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
@@ -242,6 +252,7 @@ internal fun GenerateSigningDialog(
                                 SigningGenerateRequest(
                                     name = name.trim(),
                                     alias = alias.trim(),
+                                    fileName = fileName.trim(),
                                     password = password,
                                     validityDays = days,
                                     keyBits = keyBits,
@@ -329,13 +340,22 @@ internal fun ImportSigningDialog(
                         enabled = !busy,
                     ) { Text("选择 keystore") }
                     Text(
-                        text = fileName.ifBlank { "未选择文件" },
+                        text = if (fileBytes == null) "未选择文件" else "已选择",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
                 }
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("keystore 文件名") },
+                    placeholder = { Text("选择文件后自动带出") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -394,6 +414,7 @@ internal fun ImportSigningDialog(
                                 name = name.trim(),
                                 storePassword = password,
                                 alias = alias.trim(),
+                                fileName = fileName.trim(),
                             )
                         }
                         busy = false
@@ -404,6 +425,71 @@ internal fun ImportSigningDialog(
                     }
                 },
             ) { Text("导入", fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }
+        },
+    )
+}
+
+/** 修改已有证书的 keystore 文件名（只改元信息，不动密钥/别名/证书）。 */
+@Composable
+internal fun EditSigningFileNameDialog(
+    meta: SigningKeyMeta,
+    onDismiss: () -> Unit,
+    onSaved: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var fileName by remember(meta.id) { mutableStateOf(SigningKeyGenerator.fileNameOf(meta)) }
+    var busy by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("keystore 文件名", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("文件名") },
+                    placeholder = { Text("如 flowget-release.jks") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (errorText.isNotBlank()) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    errorText = ""
+                    scope.launch {
+                        val result = runCatching {
+                            SigningController.setFileName(context, meta.id, fileName)
+                        }
+                        busy = false
+                        result.fold(
+                            onSuccess = { normalized ->
+                                onSaved(normalized)
+                                onDismiss()
+                            },
+                            onFailure = { t -> errorText = t.message ?: "保存失败" },
+                        )
+                    }
+                },
+            ) { Text("保存", fontWeight = FontWeight.SemiBold) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") }

@@ -40,6 +40,8 @@ data class SigningGenerateRequest(
     val name: String,
     val alias: String,
     val password: String,
+    /** keystore 文件名（可留空，默认取别名 + .jks）。 */
+    val fileName: String = "",
     val validityDays: Int = 10000,
     val keyBits: Int = 2048,
     val cn: String,
@@ -84,6 +86,29 @@ internal object SigningKeyGenerator {
 
     private val ALIAS_REGEX = Regex("[A-Za-z0-9._-]{1,64}")
     private val COUNTRY_REGEX = Regex("[A-Za-z]{2}")
+    private val FILE_NAME_INVALID = Regex("[\\\\/:*?\"<>|\\s]+")
+    private val KEYSTORE_EXTENSIONS = listOf(".jks", ".keystore", ".p12", ".pfx")
+
+    /** 归一化 keystore 文件名：去非法字符/空白、保底名、补扩展名，与别名独立。 */
+    fun normalizeFileName(raw: String, fallbackBase: String): String {
+        fun clean(value: String): String = value.trim()
+            .replace(FILE_NAME_INVALID, "-")
+            .trim('-', '.')
+        var name = clean(raw).ifBlank { clean(fallbackBase) }.ifBlank { "keystore" }
+        if (KEYSTORE_EXTENSIONS.none { name.endsWith(it, ignoreCase = true) }) {
+            name = "$name.jks"
+        }
+        if (name.length > 80) {
+            val dot = name.lastIndexOf('.')
+            val ext = if (dot > 0) name.substring(dot) else ""
+            name = name.take(maxOf(1, 80 - ext.length)) + ext
+        }
+        return name
+    }
+
+    /** 读取元信息对应的 keystore 文件名；旧数据缺 fileName 时按备注/别名推导。 */
+    fun fileNameOf(meta: SigningKeyMeta): String =
+        normalizeFileName(meta.fileName, meta.name.ifBlank { meta.alias })
 
     fun validateAlias(alias: String): String {
         val v = alias.trim()
@@ -171,11 +196,12 @@ internal object SigningKeyGenerator {
 
     fun base64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
 
-    fun toMeta(id: String, name: String, prepared: PreparedSigningKey): SigningKeyMeta {
+    fun toMeta(id: String, name: String, prepared: PreparedSigningKey, fileName: String = ""): SigningKeyMeta {
         val i = prepared.certInfo
         return SigningKeyMeta(
             id = id,
             name = name.trim().ifBlank { i.alias },
+            fileName = normalizeFileName(fileName, i.alias),
             alias = i.alias,
             algorithm = i.algorithm,
             keyBits = i.keyBits,
@@ -189,9 +215,15 @@ internal object SigningKeyGenerator {
         )
     }
 
-    fun newStoredMeta(id: String, name: String, info: SigningCertInfo): SigningKeyMeta = SigningKeyMeta(
+    fun newStoredMeta(
+        id: String,
+        name: String,
+        info: SigningCertInfo,
+        fileName: String = "",
+    ): SigningKeyMeta = SigningKeyMeta(
         id = id,
         name = name.trim().ifBlank { info.alias },
+        fileName = normalizeFileName(fileName, info.alias),
         alias = info.alias,
         algorithm = info.algorithm,
         keyBits = info.keyBits,

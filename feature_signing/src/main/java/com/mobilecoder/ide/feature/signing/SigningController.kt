@@ -68,7 +68,12 @@ object SigningController {
             runCatching { SigningKeyGenerator.generate(request) }
                 .getOrElse { t -> throw SigningKeyException(t.message ?: "生成签名失败") }
         }
-        val meta = SigningKeyGenerator.newStoredMeta(SigningKeyStore.newId(), request.name, result.certInfo)
+        val meta = SigningKeyGenerator.newStoredMeta(
+            SigningKeyStore.newId(),
+            request.name,
+            result.certInfo,
+            request.fileName,
+        )
         val saved = store.save(meta, result.keystoreBytes, request.password, request.password)
 
         SigningRuntime.refreshActive(context.applicationContext)
@@ -83,13 +88,19 @@ object SigningController {
         name: String,
         storePassword: String,
         alias: String,
+        fileName: String = "",
     ): SigningKeyMeta {
         val store = store() ?: throw SigningKeyException("存储层未就绪，请稍后重试")
         val result = withContext(Dispatchers.Default) {
             runCatching { SigningKeyGenerator.inspect(bytes, storePassword, alias) }
                 .getOrElse { t -> throw SigningKeyException(t.message ?: "导入签名失败") }
         }
-        val meta = SigningKeyGenerator.newStoredMeta(SigningKeyStore.newId(), name, result.certInfo)
+        val meta = SigningKeyGenerator.newStoredMeta(
+            SigningKeyStore.newId(),
+            name,
+            result.certInfo,
+            fileName,
+        )
         val saved = store.save(meta, result.keystoreBytes, storePassword, storePassword)
         SigningRuntime.refreshActive(context.applicationContext)
         refresh()
@@ -108,6 +119,19 @@ object SigningController {
         store.setActive(id)
         SigningRuntime.refreshActive(context.applicationContext)
         refresh()
+    }
+
+    /** 修改证书的 keystore 文件名（只改元信息，不动密钥/别名/证书）。 */
+    suspend fun setFileName(context: Context, id: String, fileName: String): String {
+        val store = store() ?: throw SigningKeyException("存储层未就绪，请稍后重试")
+        val meta = store.metaOf(id) ?: throw SigningKeyException("证书不存在")
+        val normalized = SigningKeyGenerator.normalizeFileName(
+            fileName,
+            meta.name.ifBlank { meta.alias },
+        )
+        store.updateFileName(id, normalized)
+        refresh()
+        return normalized
     }
 
     /** 删除证书并解除所有显式关联它的项目（回落跟随默认）。 */

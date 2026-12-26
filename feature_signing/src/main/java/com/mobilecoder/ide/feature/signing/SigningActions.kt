@@ -63,7 +63,7 @@ object SigningActions {
         } catch (_: Throwable) {
             null
         } ?: return "证书不存在或已损坏"
-        val fileName = safeName(meta.name).ifBlank { meta.alias }.let { "$it.jks" }
+        val fileName = SigningKeyGenerator.fileNameOf(meta)
         return withContext(Dispatchers.IO) {
             try {
                 val values = ContentValues().apply {
@@ -97,7 +97,4 @@ object SigningActions {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
     }
-
-    private fun safeName(name: String): String =
-        name.trim().replace(Regex("[\\\\/:*?\"<>|\\s]+"), "-").take(48)
 }

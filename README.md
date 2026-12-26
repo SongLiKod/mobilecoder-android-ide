@@ -185,6 +185,7 @@ MobileCoder = 代码编辑器 + 内置完整终端 + proot Linux 环境
 ### 2.12 Android 签名管理（`feature_signing`）
 
 - **多证书中心**：新建 / 导入（PKCS12，JKS 视系统支持）/ 多证书列表 / 详情 / 设为默认 / 删除（自动解除受影响项目关联并回落默认）
+- **文件名字段**：每张证书独立保存 keystore 文件名（如 `flowget-release.jks`），与别名 alias、显示备注分开；导入自动带出，详情可修改，导出按该文件名落盘
 - **进程内生成**：RSA 2048 / 4096 + 自签 X.509 v3 证书 + PKCS12 keystore（`.jks`），不依赖 JDK / proot；keystore 与密码经 AES-GCM 加密落盘（`files/signing/`），明文只在导出 / 构建租约期间存在
 - **Base64 / 导出 / CI**：按需生成单行 Base64、导出 keystore 到 `Download/MobileCoder/`、复制密码与 4 项 CI Secret（`ANDROID_KEYSTORE_BASE64` 等，均二次确认）
 - **项目关联**：项目长按「签名证书」可选「跟随默认 / 指定证书 / 不使用签名」；构建页显示当前生效签名；**关联后 Debug 与 Release 均使用该证书打包**
@@ -542,7 +543,7 @@ App 内构建 / 软件市场需要一次性准备运行环境（在「环境中�
 ./gradlew testDebugUnitTest
 ```
 
-- **69 个测试类，535 个 `@Test` 用例**（纯 JVM 单测，JUnit4 + kotlinx-coroutines-test）
+- **69 个测试类，536 个 `@Test` 用例**（纯 JVM 单测，JUnit4 + kotlinx-coroutines-test）
 - 覆盖重点：
 
 | 模块 | 测试 | 关注点 |

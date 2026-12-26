@@ -106,6 +106,26 @@ class SigningKeyGeneratorTest {
     }
 
     @Test
+    fun keystoreFileNameIsIndependentAndNormalized() {
+        assertEquals("flowget-release.jks", SigningKeyGenerator.normalizeFileName("flowget-release", "alias"))
+        assertEquals("flowget-release.jks", SigningKeyGenerator.normalizeFileName("", "flowget-release"))
+        assertEquals("custom.keystore", SigningKeyGenerator.normalizeFileName("custom.keystore", "alias"))
+        assertEquals("my-app.jks", SigningKeyGenerator.normalizeFileName("my app", "alias"))
+        assertEquals("alias.jks", SigningKeyGenerator.normalizeFileName("  ../  ", "alias"))
+
+        val prepared = SigningKeyGenerator.generate(request(alias = "flowget-release"))
+        val meta = SigningKeyGenerator.newStoredMeta(
+            id = "id-1",
+            name = "flowget 备注",
+            info = prepared.certInfo,
+            fileName = "flowget-release.jks",
+        )
+        assertEquals("flowget-release", meta.alias)
+        assertEquals("flowget-release.jks", meta.fileName)
+        assertEquals("flowget-release.jks", SigningKeyGenerator.fileNameOf(meta))
+    }
+
+    @Test
     fun randomPasswordFitsValidation() {
         val pwd = SigningKeyGenerator.randomPassword()
         assertEquals(pwd, SigningKeyGenerator.validatePassword(pwd))

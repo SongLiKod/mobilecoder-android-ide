@@ -22,6 +22,8 @@ import org.json.JSONObject
 data class SigningKeyMeta(
     val id: String,
     val name: String,
+    /** keystore 导出/CI 使用的文件名（与别名 alias 独立，可不同）。 */
+    val fileName: String = "",
     val alias: String,
     val algorithm: String,
     val keyBits: Int,
@@ -107,6 +109,14 @@ class SigningKeyStore(
         refresh()
     }
 
+    /** 仅更新 keystore 文件名元信息，不改动密钥/别名/证书。 */
+    suspend fun updateFileName(id: String, fileName: String) {
+        val metas = loadAll()
+        if (metas.none { it.id == id }) return
+        persist(metas.map { if (it.id == id) it.copy(fileName = fileName) else it })
+        refresh()
+    }
+
     /** 取出解密后的 keystore 与密码（Base64 导出 / 运行时签名 / 导出文件共用）。 */
     suspend fun material(id: String): SigningKeyMaterial? {
         val meta = loadAll().firstOrNull { it.id == id } ?: return null
@@ -139,6 +149,7 @@ class SigningKeyStore(
                 JSONObject()
                     .put("id", meta.id)
                     .put("name", meta.name)
+                    .put("fileName", meta.fileName)
                     .put("alias", meta.alias)
                     .put("algorithm", meta.algorithm)
                     .put("keyBits", meta.keyBits)
@@ -167,6 +178,7 @@ class SigningKeyStore(
                     SigningKeyMeta(
                         id = id,
                         name = obj.optString("name"),
+                        fileName = obj.optString("fileName"),
                         alias = obj.optString("alias"),
                         algorithm = obj.optString("algorithm", "RSA"),
                         keyBits = obj.optInt("keyBits", 2048),

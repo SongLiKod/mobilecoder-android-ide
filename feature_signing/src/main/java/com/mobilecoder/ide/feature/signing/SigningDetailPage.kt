@@ -59,6 +59,7 @@ internal fun SigningDetailPage(
     var confirmPassword by remember { mutableStateOf(false) }
     var confirmCi by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showEditFileName by remember { mutableStateOf(false) }
 
     LaunchedEffect(meta.id) {
         base64Preview = runCatching { SigningController.base64(context, meta.id) }.getOrDefault("")
@@ -111,6 +112,7 @@ internal fun SigningDetailPage(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                InfoLine("文件名", SigningKeyGenerator.fileNameOf(meta))
                 InfoLine("别名", meta.alias)
                 InfoLine("算法", "${meta.algorithm} ${meta.keyBits} 位")
                 InfoLine("有效期", "${formatDate(meta.notBefore)} ~ ${formatDate(meta.notAfter)}")
@@ -189,12 +191,18 @@ internal fun SigningDetailPage(
                     scope.launch {
                         val err = SigningActions.exportKeystore(context, meta)
                         busy = false
-                        notify(err ?: "已导出到 下载/MobileCoder/")
+                        notify(err ?: "已导出 keystore 到 下载/MobileCoder/")
                     }
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("导出 keystore 文件") }
+
+            OutlinedButton(
+                onClick = { showEditFileName = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("修改文件名") }
 
             if (!meta.isActive) {
                 OutlinedButton(
@@ -257,6 +265,16 @@ internal fun SigningDetailPage(
                 }
             },
             onDismiss = { confirmCi = false },
+        )
+    }
+    if (showEditFileName) {
+        EditSigningFileNameDialog(
+            meta = meta,
+            onDismiss = { showEditFileName = false },
+            onSaved = { fileName ->
+                onChanged()
+                notify("文件名已改为 $fileName")
+            },
         )
     }
     if (confirmDelete) {
